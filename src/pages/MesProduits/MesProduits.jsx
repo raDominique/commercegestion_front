@@ -33,6 +33,7 @@ import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
 import { addProductFieldControl } from '../../utils/addProductFieldControl';
 import { UserAutocomplete } from '../../components/commons/UserAutocomplete';
+import { getQuantityStepString } from '../../utils/productPrecision.js';
 
 const MesProduits = () => {
   // Gestion des erreurs pour le formulaire dépôt
@@ -50,6 +51,7 @@ const MesProduits = () => {
       // Récupérer le produit pour le prixUnitaire
       const productRes = await getProductById(productId, token);
       const product = Array.isArray(productRes.data) ? productRes.data[0] : productRes.data;
+      setDepositDecimals(Number(product?.decimales ?? 6));
 
       setDepositForm(f => ({
         ...f,
@@ -153,6 +155,7 @@ const MesProduits = () => {
   // Modal modification produit
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editProductId, setEditProductId] = useState(null);
+  const [editMinDecimals, setEditMinDecimals] = useState(0);
   const [editForm, setEditForm] = useState({
     // productState: '',
     codeCPC: '',
@@ -164,6 +167,7 @@ const MesProduits = () => {
     productLongueur: '',
     categoryId: '',
     productName: '',
+    decimales: '6',
     productHauteur: '',
     image: null,
   });
@@ -186,9 +190,11 @@ const MesProduits = () => {
         productLongueur: data.productLongueur || '',
         categoryId: data.categoryId || '',
         productName: data.productName || data.name || '',
+        decimales: String(data.decimales ?? 6),
         productHauteur: data.productHauteur || '',
         image: data.image || data.productImage || null,
       });
+      setEditMinDecimals((data.productValidation || data.validation) ? Number(data.decimales ?? 6) : 0);
     } catch (err) {
       toast.error("Impossible de charger le produit à modifier");
       setEditModalOpen(false);
@@ -212,6 +218,7 @@ const MesProduits = () => {
         productLongueur: editForm.productLongueur,
         categoryId: editForm.categoryId,
         productName: editForm.productName,
+        decimales: Number(editForm.decimales),
         productHauteur: editForm.productHauteur,
       }, editForm.image, token);
       toast.success('Produit modifié');
@@ -227,6 +234,7 @@ const MesProduits = () => {
         productLongueur: '',
         categoryId: '',
         productName: '',
+        decimales: '6',
         productHauteur: '',
         image: null,
       });
@@ -248,6 +256,7 @@ const MesProduits = () => {
   // Modal dépôt
   const [depositModalOpen, setDepositModalOpen] = useState(false);
   const [depositProductId, setDepositProductId] = useState(null);
+  const [depositDecimals, setDepositDecimals] = useState(6);
   const [sites, setSites] = useState([]);
   const [depositForm, setDepositForm] = useState({
     siteOrigineId: '',
@@ -288,6 +297,7 @@ const MesProduits = () => {
     productLongueur: '',
     categoryId: '',
     productName: '',
+    decimales: '6',
     productHauteur: '',
     image: null,
   });
@@ -323,8 +333,9 @@ const MesProduits = () => {
         productLongueur: form.productLongueur,
         categoryId: form.categoryId,
         productName: form.productName,
+        decimales: Number(form.decimales || 6),
         productHauteur: form.productHauteur,
-      }, ...extraProducts.map((row) => ({ codeCPC: row.codeCPC, productVolume: row.productVolume, productLargeur: row.productLargeur, productPoids: row.productPoids, productCategory: row.productCategory, productDescription: row.productDescription, productLongueur: row.productLongueur, categoryId: row.categoryId, productName: row.productName, productHauteur: row.productHauteur })), ], [form.image, ...extraProducts.map((r) => r.image || null)], token);
+      }, ...extraProducts.map((row) => ({ codeCPC: row.codeCPC, productVolume: row.productVolume, productLargeur: row.productLargeur, productPoids: row.productPoids, productCategory: row.productCategory, productDescription: row.productDescription, productLongueur: row.productLongueur, categoryId: row.categoryId, productName: row.productName, decimales: Number(row.decimales || 6), productHauteur: row.productHauteur })), ], [form.image, ...extraProducts.map((r) => r.image || null)], token);
       const errors = Array.isArray(result?.errors) ? result.errors : [];
       if (result?.status === 'success') toast.success(result?.message || 'Produit ajouté');
       else if (result?.status === 'partial_success') { toast.warning(result?.message || `${errors.length} echec(s)`); errors.slice(0,3).forEach((e) => toast.error(e?.reason || 'Echec')); }
@@ -341,6 +352,7 @@ const MesProduits = () => {
         productLongueur: '',
         categoryId: '',
         productName: '',
+        decimales: '6',
         productHauteur: '',
         image: null,
       });
@@ -723,6 +735,11 @@ const MesProduits = () => {
                       <Label htmlFor="productName">Nom du produit</Label>
                       <Input name="productName" value={form.productName} onChange={handleInputChange} required placeholder="Blé dur de qualité supérieure" className="border-neutral-300" />
                     </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="decimales">Précision des quantités (décimales)</Label>
+                      <Input id="decimales" name="decimales" type="number" min="0" max="6" step="1" value={form.decimales} onChange={handleInputChange} className="border-neutral-300" />
+                      <p className="text-xs text-neutral-500">De 0 (entier) à 6 décimales. Par défaut : 6.</p>
+                    </div>
                     {/* <div className="space-y-2">
                         <Label htmlFor="productState">État</Label>
                         <Select value={form.productState} onValueChange={val => setForm(f => ({ ...f, productState: val }))}>
@@ -779,7 +796,7 @@ const MesProduits = () => {
                         variant="outline"
                         size="sm"
                         className="border-dashed border-violet-300 text-violet-700 hover:bg-violet-50"
-                        onClick={() => setExtraProducts((current) => [...current, { codeCPC: '', productVolume: '', productLargeur: '', productPoids: '', productCategory: '', productDescription: '', productLongueur: '', categoryId: '', productName: '', productHauteur: '', image: null }])}
+                        onClick={() => setExtraProducts((current) => [...current, { codeCPC: '', productVolume: '', productLargeur: '', productPoids: '', productCategory: '', productDescription: '', productLongueur: '', categoryId: '', productName: '', decimales: '6', productHauteur: '', image: null }])}
                       >
                         <AddIcon className="w-4 h-4 mr-2" /> Ajouter un autre produit
                       </Button>
@@ -801,6 +818,10 @@ const MesProduits = () => {
                         <div className="space-y-2">
                           <Label>Nom du produit</Label>
                           <Input value={row.productName} onChange={(e) => setExtraProducts((current) => current.map((r, i) => i === index ? { ...r, productName: e.target.value } : r))} placeholder="Nom du produit" className="border-neutral-300 bg-white" />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Précision (décimales)</Label>
+                          <Input type="number" min="0" max="6" step="1" value={row.decimales ?? '6'} onChange={(e) => setExtraProducts((current) => current.map((r, i) => i === index ? { ...r, decimales: e.target.value } : r))} className="border-neutral-300 bg-white" />
                         </div>
                         <div className="space-y-2">
                           <Label>Volume</Label>
@@ -979,6 +1000,11 @@ const MesProduits = () => {
               <div className="space-y-2">
                 <Label htmlFor="productName">Nom du produit</Label>
                 <Input name="productName" value={editForm.productName} onChange={handleEditInputChange} required placeholder="Nom du produit" className="border-neutral-300" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="decimales">Précision des quantités (décimales)</Label>
+                <Input id="decimales" name="decimales" type="number" min={editMinDecimals} max="6" step="1" value={editForm.decimales} onChange={handleEditInputChange} className="border-neutral-300" />
+                <p className="text-xs text-neutral-500">{editMinDecimals > 0 ? `Ce produit étant validé, la précision ne peut pas descendre sous ${editMinDecimals}.` : 'De 0 (entier) à 6 décimales.'}</p>
               </div>
               {/* <div className="space-y-2">
                 <Label htmlFor="productState">État</Label>
@@ -1191,7 +1217,7 @@ const MesProduits = () => {
                   {addProductFieldControl.quantite.label}
                   {addProductFieldControl.quantite.required && <span style={{ color: 'red' }}> *</span>}
                 </Label>
-                <Input name="quantite" value={depositForm.quantite} onChange={e => setDepositForm(f => ({ ...f, quantite: e.target.value }))} placeholder="Quantité à déposer" className="border-neutral-300" type="number" min="0" step="any" aria-invalid={!!depositErrors.quantite} />
+                <Input name="quantite" value={depositForm.quantite} onChange={e => setDepositForm(f => ({ ...f, quantite: e.target.value }))} placeholder="Quantité à déposer" className="border-neutral-300" type="number" min="0" step={getQuantityStepString({ decimales: depositDecimals })} aria-invalid={!!depositErrors.quantite} />
                 {depositErrors.quantite && <div className="text-red-600 text-xs mt-1">{depositErrors.quantite}</div>}
               </div>
               {/* Prix unitaire masqué */}
@@ -1242,7 +1268,7 @@ const MesProduits = () => {
                   </div>
                   <div className="space-y-2">
                     <Label>Quantité</Label>
-                    <Input type="number" min="0" step="any" value={row.quantite} onChange={(e) => setExtraDeposits((current) => current.map((r, i) => i === index ? { ...r, quantite: e.target.value } : r))} placeholder="Quantité" className="border-neutral-300 bg-white" />
+                    <Input type="number" min="0" step={getQuantityStepString({ decimales: depositDecimals })} value={row.quantite} onChange={(e) => setExtraDeposits((current) => current.map((r, i) => i === index ? { ...r, quantite: e.target.value } : r))} placeholder="Quantité" className="border-neutral-300 bg-white" />
                   </div>
                   <div className="space-y-2">
                     <Label>Prix unitaire</Label>

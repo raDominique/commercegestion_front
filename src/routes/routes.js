@@ -48,6 +48,7 @@ import OperationsAValider from '../pages/OperationsAValider/OperationsAValider.j
 import EchangeActifs from '../pages/EchangeActifs/EchangeActifs.jsx';
 import AchatVente from '../pages/AchatVente/AchatVente.jsx';
 import Notifications from '../pages/Notifications/Notifications.jsx';
+import Conventions from '../pages/Conventions/Conventions.jsx';
 
 export const publicRoutes = [
     { path: '/login', element: Login },
@@ -67,6 +68,7 @@ export const privateRoutes = [
     { path: '/retrait', element: Retrait, role: 'Utilisateur,Admin', userValidated: true, icon: AccountBalanceWallet },
     { path: '/virement-droit', element: VirementDroit, role: 'Utilisateur,Admin', userValidated: true, icon: Outbox, label: 'Virement de droit vers un tiers' },
     { path: '/echange-actifs', element: EchangeActifs, role: 'Utilisateur,Admin', userValidated: true, icon: SwapHoriz, label: "Echange publics d'actifs" },
+    { path: '/conventions', element: Conventions, role: 'Utilisateur,Admin', userValidated: true, icon: ReceiptLong, label: 'Conventions à terme' },
     { path: '/achat-vente', element: AchatVente, role: 'Utilisateur,Admin', userValidated: true, icon: ShoppingCart, label: 'Achat/Vente' },
     { path: '/appel-offre', element: AppelOffre, role: 'Utilisateur,Admin', userValidated: true, icon: CampaignIcon, label: "Appel d'offres" },
     { path: '/panier', element: Panier, role: 'Utilisateur,Admin', userValidated: true, icon: ShoppingBag },

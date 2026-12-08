@@ -25,6 +25,7 @@ import { getQuantiteVendableBySite } from '../../services/actifs.service';
 import { getAccessToken } from '../../services/token.service';
 import { TransactionType, getTransactionStatusBadgeProps } from '../../constants/transaction.enums';
 import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
+import { getQuantityStepString } from '../../utils/productPrecision.js';
 
 const Depot = () => {
 	const { user } = useAuth();
@@ -91,6 +92,7 @@ const Depot = () => {
 		&& currentUserId
 		&& String(transferForm.detentaire) === currentUserId
 	);
+	const selectedProduct = productsOnSite.find((item) => String(item?.productId?._id || item?.productId?.id || item?.productId || '') === String(transferForm.productId));
 
 	const fetchActifs = async () => {
 		setLoading(true);
@@ -287,7 +289,7 @@ const Depot = () => {
 			}
 
 			// Resolve ayant_droit: prefer currently authenticated user's id, fallback to profile, then form value
-			let ayantDroitId = (user && (user._id || user.id)) || transferForm.ayant_droit;
+			let ayantDroitId = (user && (user._id || user.id || user.sub || user.userId)) || currentUserId;
 			if (!ayantDroitId) {
 				try {
 					const profile = await getProfile();
@@ -313,7 +315,7 @@ const Depot = () => {
 				observations: transferForm.observations || '',
 			}], token);
 
-			toast.success(response?.data?.message || 'Dépôt envoyé et en attente d’approbation.');
+			toast.success(result?.message || 'Dépôt envoyé et en attente d’approbation.');
 			setTransferForm({
 				actifId: '',
 				productId: '',
@@ -536,7 +538,7 @@ const Depot = () => {
 											className="border-neutral-300"
 											type="number"
 											min="0"
-											step="any"
+																	step={getQuantityStepString(selectedProduct)}
 											max={maxTransferQty || undefined}
 											/>
 										</div>

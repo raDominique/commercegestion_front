@@ -40,6 +40,7 @@ import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBan
 import PaginationControls from '../../components/commons/PaginationControls.jsx';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { deduplicateMovementRows } from '../../utils/movementRows.js';
+import { getQuantityStepString } from '../../utils/productPrecision.js';
 
 // Affiche uniquement l'adresse email d'une personne (détenteur)
 const renderEmail = (person) => {
@@ -656,7 +657,7 @@ const Actifs = () => {
 									<Input
 										type="number"
 										min="0"
-										step="any"
+										step={getQuantityStepString(selectedActifForSale?.productId || selectedActifForSale)}
 										max={selectedActifForSale?.quantite ?? undefined}
 										placeholder="0"
 										value={sellForm.quantite}
@@ -745,7 +746,7 @@ const Actifs = () => {
 									<Input
 										type="number"
 										min="0"
-										step="any"
+										step={getQuantityStepString(selectedActifForStock?.productId || selectedActifForStock)}
 										placeholder="0"
 										value={stockForm.quantite}
 										onChange={(e) => setStockForm({ ...stockForm, quantite: e.target.value })}
@@ -888,7 +889,7 @@ const Actifs = () => {
 									<Input
 										type="number"
 										min="0"
-										step="any"
+										step={getQuantityStepString(products.find((product) => String(product._id || product.id) === String(addProductForm.productId)))}
 										placeholder="0"
 										value={addProductForm.quantite}
 										onChange={(e) => setAddProductForm({ ...addProductForm, quantite: e.target.value })}

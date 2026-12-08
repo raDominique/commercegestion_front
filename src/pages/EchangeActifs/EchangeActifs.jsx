@@ -33,10 +33,12 @@ import { MemberIdLookupInput } from '../../components/commons/MemberIdLookupInpu
 import { getSitesByUser } from '../../services/site.service';
 import { getQuantiteVendableBySite } from '../../services/actifs.service';
 import { selectAllProduits } from '../../services/product.service';
-import { createExchangeOffer, getExchangeOffers, buyExchangeOffer } from '../../services/exchange.service';
+import { createExchangePublication, getExchangeOffers, getMyExchangeOffers, cancelExchangeOffer, cancelExchangePublication, buyExchangeOffer } from '../../services/exchange.service';
+import { getMyDepositsAtOthers } from '../../services/transaction.service';
 import { getAccessToken } from '../../services/token.service';
 import { formatThousands } from '../../utils/formatNumber.js';
 import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
+import { getProductDecimals, getQuantityStepString } from '../../utils/productPrecision.js';
 
 const initialOfferForm = {
   detenteurAId: '',
@@ -55,6 +57,8 @@ const initialFilters = {
   acceptedDetenteurBId: 'all',
   minTaux: '',
   maxTaux: '',
+  vendeurId: '',
+  sort: 'recent',
 };
 
 const productSelectContentClassName = 'w-[var(--radix-select-trigger-width)] min-w-0 max-w-[var(--radix-select-trigger-width)]';
@@ -137,10 +141,23 @@ const EchangeActifs = () => {
   const [selectedOffer, setSelectedOffer] = useState(null);
   const [buyQuantity, setBuyQuantity] = useState('');
   const [buying, setBuying] = useState(false);
+  const [draftOfferLines, setDraftOfferLines] = useState([]);
+  const [paymentHolderId, setPaymentHolderId] = useState('');
+  const [paymentSites, setPaymentSites] = useState([]);
+  const [paymentSiteId, setPaymentSiteId] = useState('');
+  const [acceptedPaymentLocations, setAcceptedPaymentLocations] = useState([]);
+  const [mineOffers, setMineOffers] = useState([]);
+  const [mineStatus, setMineStatus] = useState('all');
+  const [loadingMine, setLoadingMine] = useState(false);
+  const [removingOfferId, setRemovingOfferId] = useState(null);
+  const [removingPublicationId, setRemovingPublicationId] = useState(null);
+  const [buyerPaymentOptions, setBuyerPaymentOptions] = useState([]);
+  const [selectedBuyerPayment, setSelectedBuyerPayment] = useState('');
 
   const productOptions = useMemo(() => products.map((product) => ({
     id: getId(product),
     label: productLabel(product),
+    decimales: Number(product.decimales ?? 6),
   })).filter((product) => product.id), [products]);
 
   const userOptions = useMemo(() => users.map((member) => ({
@@ -169,6 +186,7 @@ const EchangeActifs = () => {
       id,
       label: actif.productName || productLabel(product),
       quantite: actif.quantite,
+      decimales: Number(product?.decimales ?? actif?.decimales ?? 6),
     };
   }).filter((actif) => actif.id), [siteActifs]);
 
@@ -238,6 +256,8 @@ const EchangeActifs = () => {
     ...(filters.acceptedDetenteurBId !== 'all' ? { acceptedDetenteurBId: filters.acceptedDetenteurBId } : {}),
     ...(filters.minTaux !== '' ? { minTaux: filters.minTaux } : {}),
     ...(filters.maxTaux !== '' ? { maxTaux: filters.maxTaux } : {}),
+    ...(filters.vendeurId ? { vendeurId: filters.vendeurId } : {}),
+    sort: filters.sort || 'recent',
   });
 
   const loadOffers = async (pageOverride) => {
@@ -251,7 +271,7 @@ const EchangeActifs = () => {
       console.error('Erreur chargement offres échange:', err);
       setOffers([]);
       setOffersTotal(0);
-      toast.error('Erreur lors du chargement des offres');
+      toast.error(err?.response?.data?.message || 'Erreur lors du chargement des offres');
     } finally {
       setLoadingOffers(false);
     }
@@ -265,13 +285,112 @@ const EchangeActifs = () => {
     loadOffers();
   }, [offersPage, offersLimit]);
 
+  useEffect(() => {
+    loadMineOffers(mineStatus);
+  }, [mineStatus]);
+
+  const loadMineOffers = async (status = mineStatus) => {
+    setLoadingMine(true);
+    try {
+      const result = await getMyExchangeOffers({ statut: status, page: 1, limit: 100 }, getAccessToken());
+      setMineOffers(asArray(result));
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Impossible de charger vos offres');
+      setMineOffers([]);
+    } finally {
+      setLoadingMine(false);
+    }
+  };
+
+  const stageOfferLine = () => {
+    if (!offerForm.detenteurAId || !offerForm.depotAId || !offerForm.productAId || !offerForm.quantiteA || !offerForm.productBId || !offerForm.tauxEchange) {
+      toast.error('Complétez la ligne avant de l’ajouter à la publication');
+      return;
+    }
+    if (draftOfferLines.length >= 19) return toast.error('Une publication est limitée à 20 lignes');
+    setDraftOfferLines((lines) => [...lines, {
+      productAId: offerForm.productAId,
+      quantiteA: Number(offerForm.quantiteA),
+      detentaireAId: offerForm.detenteurAId,
+      depotAId: offerForm.depotAId,
+      productBId: offerForm.productBId,
+      tauxEchange: Number(offerForm.tauxEchange),
+    }]);
+    setOfferForm((prev) => ({ ...prev, detenteurAId: '', depotAId: '', productAId: '', quantiteA: '', productBId: '', tauxEchange: '' }));
+    setDetenteurSites([]);
+    setSiteActifs([]);
+    setDetenteurWCode('');
+    setDetenteurWName('');
+    setResolvedDetenteurW(null);
+  };
+
+  const addAcceptedPaymentLocation = () => {
+    if (!paymentHolderId || !paymentSiteId) return toast.error('Sélectionnez un détenteur et son site de paiement');
+    if (acceptedPaymentLocations.some((location) => location.detenteurId === paymentHolderId && location.siteId === paymentSiteId)) return;
+    setAcceptedPaymentLocations((current) => [...current, { detenteurId: paymentHolderId, siteId: paymentSiteId }]);
+    setPaymentSiteId('');
+  };
+
+  const handlePaymentHolderChange = async (holderId) => {
+    setPaymentHolderId(holderId);
+    setPaymentSiteId('');
+    if (!holderId) return setPaymentSites([]);
+    try {
+      const result = await getSitesByUser(holderId);
+      setPaymentSites(asArray(result));
+    } catch {
+      setPaymentSites([]);
+      toast.error('Impossible de charger les sites de ce détenteur');
+    }
+  };
+
+  const openBuyDialog = async (offer) => {
+    setSelectedOffer(offer);
+    setBuyQuantity('');
+    setSelectedBuyerPayment('');
+    setBuyerPaymentOptions([]);
+    setBuyDialogOpen(true);
+    try {
+      const productBId = getId(offer.productBId || offer.productB);
+      const response = await getMyDepositsAtOthers({ page: 1, limit: 100, productId: productBId }, getAccessToken());
+      const deposits = asArray(response?.data || response);
+      const exactLocations = offer.acceptedPaymentLocations || [];
+      const acceptedHolderIds = (offer.acceptedDetenteurBIds || offer.acceptedDetenteursB || offer.acceptedDetenteurs || []).map(getId);
+      const options = deposits.filter((deposit) => {
+        const holderId = getId(deposit.detentaireId || deposit.detentaire || deposit.detenteurId);
+        const siteId = getId(deposit.siteDestinationId || deposit.siteId || deposit.depotId);
+        const available = Number(deposit.quantiteDisponible ?? deposit.quantiteMaxTransferable ?? deposit.quantiteDetenue ?? deposit.quantite ?? 0);
+        if (available <= 0 || (deposit.status && deposit.status !== 'APPROVED')) return false;
+        if (exactLocations.length) return exactLocations.some((place) => getId(place.detenteurId) === holderId && getId(place.siteId) === siteId);
+        if (acceptedHolderIds.length) return acceptedHolderIds.includes(holderId);
+        return holderId === getId(offer.detentaireAId || offer.detenteurA);
+      }).map((deposit) => ({
+        detenteurId: getId(deposit.detentaireId || deposit.detentaire || deposit.detenteurId),
+        siteId: getId(deposit.siteDestinationId || deposit.siteId || deposit.depotId),
+        label: `${userLabel(deposit.detentaireId || deposit.detentaire || deposit.detenteurId)} — ${siteLabel(deposit.siteDestinationId || deposit.siteId || deposit.depotId)}`,
+      }));
+      setBuyerPaymentOptions(options.filter((option, index) => options.findIndex((other) => other.detenteurId === option.detenteurId && other.siteId === option.siteId) === index));
+    } catch {
+      setBuyerPaymentOptions([]);
+    }
+  };
+
   const handleSubmitOffer = async (event) => {
     event.preventDefault();
-    if (!offerForm.detenteurAId || !offerForm.depotAId || !offerForm.productAId || !offerForm.quantiteA || !offerForm.productBId || !offerForm.tauxEchange) {
+    const currentLine = {
+      productAId: offerForm.productAId,
+      quantiteA: Number(offerForm.quantiteA),
+      detentaireAId: offerForm.detenteurAId,
+      depotAId: offerForm.depotAId,
+      productBId: offerForm.productBId,
+      tauxEchange: Number(offerForm.tauxEchange),
+    };
+    const hasCurrentLine = Boolean(currentLine.productAId && offerForm.quantiteA && currentLine.detentaireAId && currentLine.depotAId && currentLine.productBId && offerForm.tauxEchange);
+    if (!hasCurrentLine && draftOfferLines.length === 0) {
       toast.error('Veuillez remplir tous les champs obligatoires');
       return;
     }
-    if (!Number.isFinite(Number(offerForm.quantiteA)) || Number(offerForm.quantiteA) <= 0) {
+    if (hasCurrentLine && (!Number.isFinite(currentLine.quantiteA) || currentLine.quantiteA <= 0)) {
       toast.error('Veuillez saisir une quantité supérieure à 0');
       return;
     }
@@ -284,18 +403,16 @@ const EchangeActifs = () => {
         return;
       }
 
-      await createExchangeOffer({
-        productAId: offerForm.productAId,
-        quantiteA: Number(offerForm.quantiteA),
-        detentaireAId: offerForm.detenteurAId,
-        depotAId: offerForm.depotAId,
-        productBId: offerForm.productBId,
-        tauxEchange: Number(offerForm.tauxEchange),
+      const publication = await createExchangePublication({
+        lignes: [...draftOfferLines, ...(hasCurrentLine ? [currentLine] : [])],
+        acceptedPaymentLocations,
         acceptedDetenteurBIds: offerForm.acceptedDetenteurBIds,
       }, token);
 
-      toast.success("Offre d'échange créée");
+      toast.success(publication?.message || `${draftOfferLines.length + (hasCurrentLine ? 1 : 0)} offre(s) publiée(s)`);
       setOfferForm(initialOfferForm);
+      setDraftOfferLines([]);
+      setAcceptedPaymentLocations([]);
       setDetenteurSites([]);
       setSiteActifs([]);
       setAcceptedDetenteurMembers([]);
@@ -304,13 +421,18 @@ const EchangeActifs = () => {
       setResolvedAcceptedDetenteur(null);
       setAcceptedDetenteurNotFound(false);
       acceptedDetenteurSearchRef.current = '';
+      setAcceptedPaymentLocations([]);
+      setPaymentHolderId('');
+      setPaymentSites([]);
+      setPaymentSiteId('');
       setDetenteurWCode('');
       setDetenteurWName('');
       setResolvedDetenteurW(null);
       setDetenteurWNotFound(false);
       detenteurWSearchRef.current = '';
       setOffersPage(1);
-      await loadOffers();
+      await loadOffers(1);
+      await loadMineOffers('all');
     } catch (err) {
       console.error("Erreur création offre d'échange:", err);
       toast.error(err?.response?.data?.message || "Erreur lors de la création de l'offre");
@@ -343,17 +465,51 @@ const EchangeActifs = () => {
         return;
       }
 
-      const response = await buyExchangeOffer(getId(selectedOffer), Number(buyQuantity), token);
+      const selectedLocation = buyerPaymentOptions.find((location) => `${location.detenteurId}|${location.siteId}` === selectedBuyerPayment);
+      const response = await buyExchangeOffer(getId(selectedOffer), {
+        quantiteA: Number(buyQuantity),
+        ...(selectedLocation ? { detentaireBId: selectedLocation.detenteurId, depotBId: selectedLocation.siteId } : {}),
+      }, token);
       toast.success(response?.message || 'Achat effectué.');
       setBuyDialogOpen(false);
       setSelectedOffer(null);
       setBuyQuantity('');
       await loadOffers();
+      await loadMineOffers(mineStatus);
     } catch (err) {
       console.error("Erreur achat offre d'échange:", err);
       toast.error(getTransactionErrorMessage(err, "Erreur lors de l'achat"));
     } finally {
       setBuying(false);
+    }
+  };
+
+  const handleRemoveOffer = async (offer) => {
+    const id = getId(offer);
+    setRemovingOfferId(id);
+    try {
+      await cancelExchangeOffer(id, getAccessToken());
+      toast.success('Offre retirée et quantité libérée');
+      await loadMineOffers(mineStatus);
+      await loadOffers();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Impossible de retirer cette offre');
+    } finally {
+      setRemovingOfferId(null);
+    }
+  };
+
+  const handleRemovePublication = async (publicationId) => {
+    setRemovingPublicationId(publicationId);
+    try {
+      await cancelExchangePublication(publicationId, getAccessToken());
+      toast.success('Publication retirée');
+      await loadMineOffers(mineStatus);
+      await loadOffers();
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Impossible de retirer cette publication');
+    } finally {
+      setRemovingPublicationId(null);
     }
   };
 
@@ -599,6 +755,18 @@ const EchangeActifs = () => {
     );
   };
 
+  const renderAcceptedPaymentLocations = (offer) => {
+    const locations = Array.isArray(offer.acceptedPaymentLocations) ? offer.acceptedPaymentLocations : [];
+    if (!locations.length) return null;
+    return <div className="mt-2 flex flex-wrap gap-1">{locations.map((location, index) => <Badge key={`${getId(location.detenteurId)}-${getId(location.siteId)}-${index}`} variant="outline" className="text-xs">{userLabel(location.detenteurId)} · {siteLabel(location.siteId)}</Badge>)}</div>;
+  };
+
+  const selectedOfferProductA = products.find((product) => getId(product) === getId(selectedOffer?.productAId || selectedOffer?.productA)) || selectedOffer?.productAId || selectedOffer?.productA;
+  const selectedOfferProductB = products.find((product) => getId(product) === getId(selectedOffer?.productBId || selectedOffer?.productB)) || selectedOffer?.productBId || selectedOffer?.productB;
+  const previewPrice = selectedOffer && buyQuantity
+    ? Math.round(Number(buyQuantity) * Number(selectedOffer.tauxEchange || 0) * (10 ** getProductDecimals(selectedOfferProductB))) / (10 ** getProductDecimals(selectedOfferProductB))
+    : null;
+
   if (user && user.userValidated === false) {
     return (
       <div className="px-4 sm:px-6 mx-auto">
@@ -620,10 +788,24 @@ const EchangeActifs = () => {
         <TabsList>
           <TabsTrigger value="create">Mise en vente</TabsTrigger>
           <TabsTrigger value="offers">Produits à vendre</TabsTrigger>
+          <TabsTrigger value="mine">Mes offres</TabsTrigger>
         </TabsList>
 
         <TabsContent value="create" className="space-y-6">
           <form onSubmit={handleSubmitOffer} className="space-y-6">
+            {draftOfferLines.length > 0 && (
+              <Card className="border-violet-200 bg-violet-50/50 p-4">
+                <div className="font-medium text-violet-900">Lignes en préparation ({draftOfferLines.length}/20)</div>
+                <div className="mt-3 space-y-2">
+                  {draftOfferLines.map((line, index) => (
+                    <div key={`${line.productAId}-${index}`} className="flex flex-wrap items-center justify-between gap-2 rounded bg-white p-2 text-sm">
+                      <span>{productLabel(products.find((product) => getId(product) === line.productAId))} · {formatThousands(line.quantiteA)} → {productLabel(products.find((product) => getId(product) === line.productBId))} · taux {formatThousands(line.tauxEchange)}</span>
+                      <Button type="button" size="sm" variant="ghost" className="text-red-600" onClick={() => setDraftOfferLines((lines) => lines.filter((_, rowIndex) => rowIndex !== index))}>Retirer</Button>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label htmlFor="detenteurAId" required>Détenteur W</Label>
@@ -731,7 +913,7 @@ const EchangeActifs = () => {
                   id="quantiteA"
                   type="number"
                   min="0"
-                  step="any"
+                  step={getQuantityStepString(selectedProductA)}
                   max={selectedProductA?.quantite ?? undefined}
                   value={offerForm.quantiteA}
                   onChange={(event) => setOfferForm((prev) => ({ ...prev, quantiteA: event.target.value }))}
@@ -863,12 +1045,31 @@ const EchangeActifs = () => {
                     })}
                   </div>
                 )}
+                <div className="mt-5 border-t border-neutral-200 pt-4 space-y-3">
+                  <div>
+                    <Label>Lieux de paiement acceptés (facultatif)</Label>
+                    <p className="text-xs text-neutral-500 mt-1">Choisissez des sites précis où l’acheteur pourra payer le produit B.</p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <Select value={paymentHolderId} onValueChange={handlePaymentHolderChange}>
+                      <SelectTrigger className="bg-white"><SelectValue placeholder="Détenteur Y" /></SelectTrigger>
+                      <SelectContent>{userOptions.map((member) => <SelectItem key={member.id} value={member.id}>{member.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                    <Select value={paymentSiteId} onValueChange={setPaymentSiteId} disabled={!paymentHolderId || paymentSites.length === 0}>
+                      <SelectTrigger className="bg-white"><SelectValue placeholder="Site de paiement" /></SelectTrigger>
+                      <SelectContent>{paymentSites.map((site) => <SelectItem key={getId(site)} value={getId(site)}>{siteLabel(site)}</SelectItem>)}</SelectContent>
+                    </Select>
+                    <Button type="button" variant="outline" onClick={addAcceptedPaymentLocation}>Ajouter le lieu</Button>
+                  </div>
+                  {acceptedPaymentLocations.length > 0 && <div className="flex flex-wrap gap-2">{acceptedPaymentLocations.map((location) => <Badge key={`${location.detenteurId}-${location.siteId}`} variant="secondary">{userLabel(users.find((member) => getId(member) === location.detenteurId))} · {siteLabel(paymentSites.find((site) => getId(site) === location.siteId) || location.siteId)}<button type="button" className="ml-2 text-neutral-500" onClick={() => setAcceptedPaymentLocations((items) => items.filter((item) => item.siteId !== location.siteId || item.detenteurId !== location.detenteurId))} aria-label="Retirer le lieu">×</button></Badge>)}</div>}
+                </div>
               </div>
             </Card>
 
-            <div className="flex justify-end">
+            <div className="flex flex-col sm:flex-row justify-end gap-2">
+              <Button type="button" variant="outline" disabled={draftOfferLines.length >= 19 || creating} onClick={stageOfferLine}>Ajouter une ligne ({draftOfferLines.length}/20)</Button>
               <Button type="submit" status={creating ? 'loading' : 'active'} color="default" disabled={creating} className="w-full sm:w-auto">
-                {creating && <Loader size="sm" className="border-white border-t-transparent shrink-0" />} Créer l'offre d'échange
+                {creating && <Loader size="sm" className="border-white border-t-transparent shrink-0" />} Publier {draftOfferLines.length + (offerForm.productAId ? 1 : 0)} ligne(s)
               </Button>
             </div>
           </form>
@@ -940,6 +1141,15 @@ const EchangeActifs = () => {
                 {loadingOffers && <Loader size="sm" className="border-white border-t-transparent shrink-0" />} Filtrer
               </Button>
             </div>
+            <Input placeholder="ID du vendeur" value={filters.vendeurId} onChange={(event) => setFilters((prev) => ({ ...prev, vendeurId: event.target.value }))} className="bg-white" />
+            <Select value={filters.sort} onValueChange={(value) => setFilters((prev) => ({ ...prev, sort: value }))}>
+              <SelectTrigger className="bg-white"><SelectValue placeholder="Trier les offres" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="recent">Plus récentes</SelectItem>
+                <SelectItem value="taux_asc">Taux croissant</SelectItem>
+                <SelectItem value="taux_desc">Taux décroissant</SelectItem>
+              </SelectContent>
+            </Select>
           </form>
 
           {loadingOffers ? (
@@ -969,16 +1179,12 @@ const EchangeActifs = () => {
                         <TableCell>{productLabel(offer.productBId || offer.productB)}</TableCell>
                         <TableCell>{offer.tauxEchange != null ? formatThousands(offer.tauxEchange) : '-'}</TableCell>
                         <TableCell>{userLabel(offer.detentaireAId || offer.detenteurA || offer.detentaireA)}</TableCell>
-                        <TableCell>{renderAcceptedDetenteurs(offer)}</TableCell>
+                        <TableCell><div>{renderAcceptedDetenteurs(offer)}</div>{renderAcceptedPaymentLocations(offer)}</TableCell>
                         <TableCell className="text-right">
                           <Button
                             size="sm"
                             color="default"
-                            onClick={() => {
-                              setSelectedOffer(offer);
-                              setBuyQuantity('');
-                              setBuyDialogOpen(true);
-                            }}
+                            onClick={() => openBuyDialog(offer)}
                           >
                             Acheter
                           </Button>
@@ -1018,15 +1224,12 @@ const EchangeActifs = () => {
                       <div className="text-sm">
                         <div className="text-xs text-neutral-500 mb-1">Détenteurs Y acceptés</div>
                         {renderAcceptedDetenteurs(offer)}
+                        {renderAcceptedPaymentLocations(offer)}
                       </div>
                       <Button
                         color="default"
                         className="w-full"
-                        onClick={() => {
-                          setSelectedOffer(offer);
-                          setBuyQuantity('');
-                          setBuyDialogOpen(true);
-                        }}
+                        onClick={() => openBuyDialog(offer)}
                       >
                         Acheter
                       </Button>
@@ -1047,6 +1250,51 @@ const EchangeActifs = () => {
             showLimitSelector
             className="mt-6"
           />
+        </TabsContent>
+
+        <TabsContent value="mine" className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-neutral-900">Mes publications</h2>
+              <p className="text-sm text-neutral-600">Les quantités publiées sont réservées jusqu’à l’achat ou au retrait de l’offre.</p>
+            </div>
+            <div className="flex gap-2">
+              <Select value={mineStatus} onValueChange={setMineStatus}>
+                <SelectTrigger className="w-40 bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Toutes</SelectItem>
+                  <SelectItem value="active">Actives</SelectItem>
+                  <SelectItem value="inactive">Inactives</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button variant="outline" disabled={loadingMine} onClick={() => loadMineOffers(mineStatus)}>Actualiser</Button>
+            </div>
+          </div>
+          {loadingMine ? <div className="py-10 flex justify-center"><Loader message="Chargement de vos offres…" /></div> : mineOffers.length === 0 ? (
+            <Card className="p-8 text-center text-neutral-500">Aucune offre dans cette catégorie.</Card>
+          ) : (
+            <div className="space-y-3">
+              {mineOffers.map((offer, index) => {
+                const publicationId = getId(offer.publicationId);
+                const active = !offer.cancelledAt && Number(offer.quantiteA || 0) > 0;
+                const firstInPublication = publicationId && mineOffers.findIndex((item) => getId(item.publicationId) === publicationId) === index;
+                return <Card key={getId(offer)} className="p-4 border-neutral-200 bg-white">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-neutral-900">{productLabel(offer.productAId || offer.productA)} → {productLabel(offer.productBId || offer.productB)}</div>
+                      <div className="mt-1 text-sm text-neutral-600">Quantité restante : {formatThousands(offer.quantiteA ?? 0)} · Taux : {formatThousands(offer.tauxEchange ?? 0)}</div>
+                      {offer.publicationId && <div className="mt-1 text-xs text-neutral-500">Publication : {publicationId}</div>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge className={active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-neutral-100 text-neutral-600 border-neutral-200'}>{active ? 'Active' : offer.cancelledAt ? 'Retirée' : 'Épuisée'}</Badge>
+                      {active && <Button size="sm" variant="outline" disabled={removingOfferId === getId(offer)} onClick={() => handleRemoveOffer(offer)}>{removingOfferId === getId(offer) ? 'Retrait…' : 'Retirer cette offre'}</Button>}
+                      {active && firstInPublication && <Button size="sm" variant="destructive" disabled={removingPublicationId === publicationId} onClick={() => handleRemovePublication(publicationId)}>{removingPublicationId === publicationId ? 'Retrait…' : 'Retirer toute la publication'}</Button>}
+                    </div>
+                  </div>
+                </Card>;
+              })}
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 
@@ -1073,13 +1321,26 @@ const EchangeActifs = () => {
                 id="buyQuantity"
                 type="number"
                 min="0"
-                step="any"
+                step={getQuantityStepString(selectedOfferProductA)}
                 max={selectedOffer?.quantiteA ?? undefined}
                 value={buyQuantity}
                 onChange={(event) => setBuyQuantity(event.target.value)}
                 className="bg-white"
               />
             </div>
+            {buyerPaymentOptions.length > 0 ? (
+              <div className="grid gap-2">
+                <Label htmlFor="buyerPaymentLocation">Lieu de paiement du produit B</Label>
+                <Select value={selectedBuyerPayment} onValueChange={setSelectedBuyerPayment}>
+                  <SelectTrigger id="buyerPaymentLocation" className="bg-white"><SelectValue placeholder="Laisser le système choisir" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="automatic">Choisir automatiquement</SelectItem>
+                    {buyerPaymentOptions.map((place) => <SelectItem key={`${place.detenteurId}|${place.siteId}`} value={`${place.detenteurId}|${place.siteId}`}>{place.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : <p className="text-xs text-neutral-500">Le lieu de paiement sera choisi automatiquement parmi les lieux acceptés où votre solde est disponible.</p>}
+            {previewPrice != null && <p className="text-sm text-neutral-600">Contrepartie estimée : {formatThousands(previewPrice)} {productLabel(selectedOffer.productBId || selectedOffer.productB)}</p>}
           </div>
 
           <DialogFooter className="flex-col-reverse sm:flex-row">

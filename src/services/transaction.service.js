@@ -157,18 +157,15 @@ export const getTransactionById = async (transactionId, token) => {
  * Approuve une transaction en attente (PATCH /api/v1/transactions/:transactionId/approve)
  * @param {string} transactionId - ID de la transaction
  * @param {Object} params - Paramètres d'approbation
- * @param {string} params.approuveurId - ID de l'approuveur (Manager/Admin)
  * @param {string} [params.observations] - Observations facultatives
+ * L'identité de l'approbateur est déterminée par le token; aucun identifiant n'est envoyé.
  * @param {string} token - Token d'authentification
  * @returns {Promise} - Résultat de l'API
  */
 export const approveTransaction = async (transactionId, params, token) => {
     return axiosInstance.patch(
         `/api/v1/transactions/${transactionId}/approve`,
-        {
-            approuveurId: params.approuveurId,
-            observations: params.observations || '',
-        },
+        { observations: params?.observations || '' },
         {
             headers: {
                 Authorization: `Bearer ${token}`,
@@ -183,18 +180,15 @@ export const approveTransaction = async (transactionId, params, token) => {
  * Rejette une transaction en attente (PATCH /api/v1/transactions/:transactionId/reject)
  * @param {string} transactionId - ID de la transaction
  * @param {Object} params - Paramètres de rejet
- * @param {string} params.approuveurId - ID de l'approuveur (Manager/Admin)
  * @param {string} params.motifRejet - Motif du rejet
+ * L'identité de l'approbateur est déterminée par le token; aucun identifiant n'est envoyé.
  * @param {string} token - Token d'authentification
  * @returns {Promise} - Résultat de l'API
  */
 export const rejectTransaction = async (transactionId, params, token) => {
     return axiosInstance.patch(
         `/api/v1/transactions/${transactionId}/reject`,
-        {
-            approuveurId: params.approuveurId,
-            motifRejet: params.motifRejet,
-        },
+        { motifRejet: params.motifRejet },
         {
             headers: {
                 Authorization: `Bearer ${token}`,
@@ -445,6 +439,20 @@ export const rejectTransactionsBulk = async (ids, motifRejet, token) => {
     if (uniqueIds.length === 0) throw new Error('ids est requis');
     if (uniqueIds.length > 100) throw new Error('Maximum 100 elements par requete');
     const res = await axiosInstance.patch('/api/v1/transactions/reject/bulk', { ids: uniqueIds, motifRejet }, {
+        headers: { Authorization: token ? `Bearer ${token}` : undefined, 'Content-Type': 'application/json', accept: 'application/json' },
+    });
+    return res.data;
+};
+
+export const cancelTransaction = async (transactionId, motif = '', token) => {
+    const res = await axiosInstance.patch(`/api/v1/transactions/${transactionId}/cancel`, { motif }, {
+        headers: { Authorization: token ? `Bearer ${token}` : undefined, 'Content-Type': 'application/json', accept: 'application/json' },
+    });
+    return res.data;
+};
+
+export const confirmTransactionReception = async (transactionId, token) => {
+    const res = await axiosInstance.patch(`/api/v1/transactions/${transactionId}/confirm-reception`, {}, {
         headers: { Authorization: token ? `Bearer ${token}` : undefined, 'Content-Type': 'application/json', accept: 'application/json' },
     });
     return res.data;

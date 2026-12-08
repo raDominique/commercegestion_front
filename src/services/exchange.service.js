@@ -20,6 +20,35 @@ export const createExchangeOffer = async (payload, token) => {
   return response.data;
 };
 
+export const createExchangePublication = async (payload, token) => {
+  const response = await axiosInstance.post('/api/v1/exchange/publications', payload, {
+    headers: { Authorization: token ? `Bearer ${token}` : undefined, 'Content-Type': 'application/json', Accept: 'application/json' },
+  });
+  return response.data;
+};
+
+export const getMyExchangeOffers = async (params = {}, token) => {
+  const response = await axiosInstance.get('/api/v1/exchange/offers/mine', {
+    params: { page: 1, limit: 20, statut: 'all', ...params },
+    headers: { Authorization: token ? `Bearer ${token}` : undefined, Accept: 'application/json' },
+  });
+  return response.data;
+};
+
+export const cancelExchangeOffer = async (offerId, token) => {
+  const response = await axiosInstance.delete(`/api/v1/exchange/offers/${offerId}`, {
+    headers: { Authorization: token ? `Bearer ${token}` : undefined, Accept: 'application/json' },
+  });
+  return response.data;
+};
+
+export const cancelExchangePublication = async (publicationId, token) => {
+  const response = await axiosInstance.delete(`/api/v1/exchange/publications/${publicationId}`, {
+    headers: { Authorization: token ? `Bearer ${token}` : undefined, Accept: 'application/json' },
+  });
+  return response.data;
+};
+
 /**
  * Récupère les offres d'échange (GET /api/v1/exchange/offers)
  * @param {Object} [params] - Paramètres de filtre et pagination
@@ -55,10 +84,11 @@ export const getExchangeOffers = async (params = {}, token) => {
  * @param {string} token - Token d'authentification Bearer
  * @returns {Promise<Object>} - Données de l'API
  */
-export const buyExchangeOffer = async (offerId, quantiteA, token) => {
+export const buyExchangeOffer = async (offerId, payload, token) => {
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await axiosInstance.post(`/api/v1/exchange/offers/${offerId}/buy`, { quantiteA }, { headers });
+  const body = typeof payload === 'object' ? payload : { quantiteA: Number(payload) };
+  const response = await axiosInstance.post(`/api/v1/exchange/offers/${offerId}/buy`, body, { headers });
   return response.data;
 };
 

@@ -7,7 +7,7 @@ import { Label } from '../../components/ui/label';
 import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
 import usePageTitle from '../../utils/usePageTitle.jsx';
-import { getPendingTransactionsList, approveTransaction, rejectTransaction } from '../../services/transaction.service';
+import { getPendingTransactionsList, confirmTransactionReception } from '../../services/transaction.service';
 import { getProfile } from '../../services/auth.service';
 import { getAccessToken } from '../../services/token.service';
 import { toast } from 'sonner';
@@ -33,6 +33,12 @@ const OperationsAValider = () => {
   usePageTitle('Opérations à valider');
   const { user } = useAuth();
   const { isDesktop } = useScreenType();
+  const [resolvedUserId, setResolvedUserId] = useState('');
+  const currentUserId = String(user?._id || user?.id || user?.sub || user?.userId || resolvedUserId || '');
+  const isAdmin = user?.userAccess === 'Admin';
+  const getEntityId = (value) => String(value?._id || value?.id || value || '');
+  const canDecide = (transaction) => transaction?.status === 'PENDING' && (isAdmin || getEntityId(transaction?.recipientId) === currentUserId);
+  const canConfirm = (transaction) => transaction?.status === 'AWAITING_CONFIRMATION' && getEntityId(transaction?.initiatorId) === currentUserId;
 
   const [pendingTransactions, setPendingTransactions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -81,6 +87,7 @@ const OperationsAValider = () => {
             throw new Error("Impossible de récupérer l'identifiant utilisateur");
           }
         }
+        setResolvedUserId(String(userId || ''));
 
         const token = getAccessToken();
         if (!token) {
@@ -132,6 +139,7 @@ const OperationsAValider = () => {
         const profile = await getProfile();
         userId = profile?._id || profile?.id;
       }
+      setResolvedUserId(String(userId || ''));
 
       const token = getAccessToken();
       const params = { userId, page, limit };
@@ -254,11 +262,29 @@ const OperationsAValider = () => {
   };
 
   const toggleSelectAll = () => {
-    const pendingIds = pendingTransactions.map((t) => t._id);
+    const pendingIds = pendingTransactions.filter(canDecide).map((t) => t._id);
     setSelectedIds((current) => (current.length === pendingIds.length ? [] : pendingIds));
   };
 
-  const allSelected = pendingTransactions.length > 0 && pendingTransactions.every((t) => selectedIds.includes(t._id));
+  const selectableTransactions = pendingTransactions.filter(canDecide);
+  const allSelected = selectableTransactions.length > 0 && selectableTransactions.every((t) => selectedIds.includes(t._id));
+
+  const handleConfirmReception = async (transaction) => {
+    const token = getAccessToken();
+    if (!token) return toast.error('Token d’authentification manquant');
+    setActionLoading(true);
+    setActionTransactionId(transaction._id);
+    try {
+      await confirmTransactionReception(transaction._id, token);
+      toast.success('Réception confirmée');
+      await refreshPendingTransactions();
+    } catch (error) {
+      toast.error(getTransactionErrorMessage(error, 'Impossible de confirmer la réception.'));
+    } finally {
+      setActionLoading(false);
+      setActionTransactionId(null);
+    }
+  };
 
   const handleBulkApprove = async () => {
     if (selectedIds.length === 0) return;
@@ -386,6 +412,9 @@ const OperationsAValider = () => {
               onReject={handleOpenRejectDialog}
               actionLoading={actionLoading}
               actionTransactionId={actionTransactionId}
+              currentUserId={currentUserId}
+              isAdmin={isAdmin}
+              onConfirmReception={handleConfirmReception}
             />
           </Card>
           <PaginationControls page={page} total={total} limit={limit} loading={loading} onPageChange={setPage} className="mt-4" />
@@ -582,7 +611,7 @@ const OperationsAValider = () => {
 
 export default OperationsAValider;
 
-function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat, selectedIds = [], allSelected = false, onToggleSelect, onToggleSelectAll, onApprove, onReject, actionLoading, actionTransactionId }) {
+function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat, selectedIds = [], allSelected = false, onToggleSelect, onToggleSelectAll, onApprove, onReject, onConfirmReception, actionLoading, actionTransactionId, currentUserId, isAdmin }) {
   if (loading) return <div className="p-8 flex justify-center"><Loader message="Chargement..." /></div>;
   if (!transactions || transactions.length === 0) return <div className="p-8 text-center text-neutral-400">Aucune opération à valider</div>;
 
@@ -619,11 +648,15 @@ function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat
               const productName = item.productId?.productName || '-';
               const quantite = item.quantite || 0;
               const isActioning = actionLoading && actionTransactionId === item._id;
+              const recipientId = String(item?.recipientId?._id || item?.recipientId?.id || item?.recipientId || '');
+              const initiatorId = String(item?.initiatorId?._id || item?.initiatorId?.id || item?.initiatorId || '');
+              const canDecide = item.status === 'PENDING' && (isAdmin || recipientId === currentUserId);
+              const canConfirm = item.status === 'AWAITING_CONFIRMATION' && initiatorId === currentUserId;
 
               return (
                 <TableRow key={item._id || item.id || idx} className={selectedIds.includes(item._id) ? 'bg-violet-50/60' : undefined}>
                   <TableCell>
-                    <Checkbox checked={selectedIds.includes(item._id)} onCheckedChange={() => onToggleSelect?.(item._id)} aria-label="Sélectionner l'opération" />
+                    {canDecide && <Checkbox checked={selectedIds.includes(item._id)} onCheckedChange={() => onToggleSelect?.(item._id)} aria-label="Sélectionner l'opération" />}
                   </TableCell>
                   <TableCell className="text-sm font-mono truncate max-w-xs">{item.transactionNumber || '-'}</TableCell>
                   <TableCell className="text-sm truncate max-w-xs">{productName}</TableCell>
@@ -633,7 +666,7 @@ function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat
                   <TableCell className="text-sm"><Badge className={`text-xs ${statusClass} px-2 py-0.5 rounded`}>{statusLabel || item.status || '-'}</Badge></TableCell>
                   <TableCell className="text-sm">{item.createdAt ? dateFormat(item.createdAt) : '-'}</TableCell>
                   <TableCell className="text-sm">
-                    {item.status === 'PENDING' && (
+                    {canDecide && (
                       <div className="flex gap-2">
                         <Button 
                           size="xs" 
@@ -655,6 +688,7 @@ function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat
                         </Button>
                       </div>
                     )}
+                    {canConfirm && <Button size="xs" status={isActioning ? 'loading' : 'active'} disabled={isActioning} onClick={() => onConfirmReception(item)}>Confirmer la réception</Button>}
                   </TableCell>
                 </TableRow>
               );
@@ -680,12 +714,16 @@ function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat
         const productName = item.productId?.productName || '-';
         const quantite = item.quantite || 0;
         const isActioning = actionLoading && actionTransactionId === item._id;
+        const recipientId = String(item?.recipientId?._id || item?.recipientId?.id || item?.recipientId || '');
+        const initiatorId = String(item?.initiatorId?._id || item?.initiatorId?.id || item?.initiatorId || '');
+        const canDecide = item.status === 'PENDING' && (isAdmin || recipientId === currentUserId);
+        const canConfirm = item.status === 'AWAITING_CONFIRMATION' && initiatorId === currentUserId;
 
         return (
           <Card key={item._id || item.id || idx} className={`p-4 ${selectedIds.includes(item._id) ? 'border-violet-300 bg-violet-50/60' : ''}`}>
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-start gap-3 flex-1 min-w-0">
-                <Checkbox checked={selectedIds.includes(item._id)} onCheckedChange={() => onToggleSelect?.(item._id)} aria-label="Sélectionner l'opération" className="mt-1" />
+                {canDecide && <Checkbox checked={selectedIds.includes(item._id)} onCheckedChange={() => onToggleSelect?.(item._id)} aria-label="Sélectionner l'opération" className="mt-1" />}
                 <div className="flex-1 min-w-0">
                   <div className="font-medium text-neutral-900 truncate">{productName}</div>
                 <div className="text-xs text-neutral-500">N°: {item.transactionNumber || '-'}</div>
@@ -695,7 +733,7 @@ function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat
                   <div>Initié par: {initiatorName}</div>
                   <div>{item.createdAt ? dateFormat(item.createdAt) : '-'}</div>
                 </div>
-                {item.status === 'PENDING' && (
+                {canDecide && (
                   <div className="mt-4 flex gap-2">
                     <Button 
                       size="sm" 
@@ -717,6 +755,7 @@ function PendingTransactionsTable({ loading, transactions, isDesktop, dateFormat
                     </Button>
                   </div>
                 )}
+                {canConfirm && <Button size="sm" className="mt-3" status={isActioning ? 'loading' : 'active'} disabled={isActioning} onClick={() => onConfirmReception(item)}>Confirmer la réception</Button>}
               </div>
             </div>
               <div className="flex flex-col items-end gap-2">

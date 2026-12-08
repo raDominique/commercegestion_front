@@ -60,6 +60,17 @@ export const getCartOrderById = async (id, token) => {
   );
 };
 
+export const cancelCartOrder = async (id, motif = '', token) => {
+  const response = await axiosInstance.patch(`/api/v1/cart/orders/${id}/cancel`, motif ? { motif } : {}, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+  });
+  return response.data;
+};
+
 /**
  * Vide le panier de l'utilisateur connecté
  * DELETE /api/v1/cart

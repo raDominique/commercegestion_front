@@ -17,13 +17,17 @@ import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBan
 import ActifsTable from '../../components/commons/ActifsTable';
 import PaginationControls from '../../components/commons/PaginationControls.jsx';
 import { getUserByEmail, getUsers } from '../../services/user.service';
-import { getMyDepositsAtOthers, createVirementsDroitBulk } from '../../services/transaction.service';
+import { createVirementsDroitBulk } from '../../services/transaction.service';
+import { getActifs } from '../../services/ledger.service';
+import { getProfile } from '../../services/auth.service';
+import { selectAllProduits } from '../../services/product.service';
 import { getAccessToken } from '../../services/token.service';
 import useDateFormat from '../../utils/useDateFormat.jsx';
 import useScreenType from '../../utils/useScreenType';
 import { UserAutocomplete } from '../../components/commons/UserAutocomplete';
 import { MemberIdLookupInput } from '../../components/commons/MemberIdLookupInput.jsx';
 import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
+import { getQuantityStepString } from '../../utils/productPrecision.js';
 
 const VirementDroit = () => {
   usePageTitle('Virement de droit');
@@ -68,53 +72,67 @@ const VirementDroit = () => {
 
   // Filtres
   const [filterSearch, setFilterSearch] = useState('');
-  const [filterSiteId, setFilterSiteId] = useState('');
-  const [filterProductId, setFilterProductId] = useState('');
-  const [filterDetenteurId, setFilterDetenteurId] = useState('');
+  const [productDecimals, setProductDecimals] = useState({});
+
+  useEffect(() => {
+    selectAllProduits({ limit: 500 }).then((response) => {
+      const products = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
+      setProductDecimals(Object.fromEntries(products.map((product) => [String(product._id || product.id), Number(product.decimales ?? 6)])));
+    }).catch(() => setProductDecimals({}));
+  }, []);
 
   const fetchActifs = async () => {
     try {
       setLoadingActifs(true);
-      const token = getAccessToken() || localStorage.getItem('token');
-      if (!token) {
-        setActifs([]);
-        setTotal(0);
-        return;
+      let userId = String(user?._id || user?.id || user?.sub || user?.userId || '');
+      if (!userId) {
+        const profile = await getProfile();
+        userId = String(profile?._id || profile?.id || '');
       }
+      if (!userId) throw new Error('Identifiant utilisateur introuvable');
 
-      const params = {
+      const response = await getActifs(userId, {
         page,
         limit,
-        search: filterSearch || undefined,
-        siteId: filterSiteId || undefined,
-        productId: filterProductId || undefined,
-        detentaireId: filterDetenteurId || undefined,
-      };
-      const res = await getMyDepositsAtOthers(params, token);
-      const body = res?.data;
-      const rawList = Array.isArray(body?.data) ? body.data : (Array.isArray(body) ? body : []);
-      const actifsList = rawList.map(item => ({
-        _id: item._id,
-        productId: item.productId,
-        productName: item.productId?.productName || '-',
-        productCode: item.productId?.codeCPC || '',
-        productImage: item.productId?.productImage || null,
-        depot: item.siteDestinationId?.siteName || item.siteOrigineId?.siteName || '-',
-        depotAdresse: item.siteDestinationId?.siteAddress || item.siteOrigineId?.siteAddress || '-',
-        quantiteDetenue: item.quantiteDetenue ?? item.quantite,
-        quantiteMaxTransferable: item.quantiteMaxTransferable ?? item.quantiteRestantAVirer ?? item.quantite,
-        quantiteRestantAVirer: item.quantiteRestantAVirer ?? item.quantiteMaxTransferable ?? item.quantite,
-        quantite: item.quantiteDetenue ?? item.quantite,
-        status: item.status,
-        detentaire: item.detentaire,
-        ayant_droit: item.ayant_droit,
-        dateCreation: item.createdAt,
-        prixUnitaire: item.prixUnitaire,
-        transactionNumber: item.transactionNumber,
-        depotId: item.siteDestinationId?._id || item.siteOrigineId?._id,
-      }));
+        search: filterSearch,
+        group: true,
+      });
+      const body = response?.data || response;
+      const rawList = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+      const actifsList = rawList.map((item) => {
+        const productId = String(item.productId?._id || item.productId?.id || item.productId || '');
+        return {
+          ...item,
+          id: item.id || item._id,
+          _id: item.id || item._id,
+          productId,
+          productName: item.productName || item.productId?.productName || '-',
+          productCode: item.productCode || item.productId?.codeCPC || '',
+          productImage: item.productImage || item.productId?.productImage || null,
+          decimales: Number(item.decimales ?? productDecimals[productId] ?? item.productId?.decimales ?? 6),
+          depot: item.depot || item.siteDestinationId?.siteName || item.siteOrigineId?.siteName || '-',
+          depotAdresse: item.depotAdresse || item.siteDestinationId?.siteAddress || item.siteOrigineId?.siteAddress || '-',
+          quantiteDetenue: item.quantiteDetenue ?? item.quantite ?? 0,
+          quantiteMaxTransferable: item.quantiteMaxTransferable ?? item.quantiteRestantAVirer ?? item.quantiteDisponible ?? item.quantite ?? 0,
+          quantiteRestantAVirer: item.quantiteRestantAVirer ?? item.quantiteMaxTransferable ?? item.quantiteDisponible ?? item.quantite ?? 0,
+          quantite: item.quantiteDetenue ?? item.quantite ?? 0,
+          status: item.statut || item.status,
+          detentaire: item.detentaire || item.detentaireId,
+          detentaireId: item.detentaireId || item.detentaire?._id || item.detentaire?.id,
+          ayant_droit: item.ayantDroitId || item.ayant_droit?._id || item.ayant_droit?.id || item.ayant_droit,
+          ayantDroit: item.ayantDroit,
+          dateCreation: item.dateCreation || item.createdAt,
+          depotId: item.depotId || item.siteDestinationId?._id || item.siteOrigineId?._id,
+        };
+      });
       setActifs(actifsList);
-      const totalCount = Number(body?.total ?? body?.pagination?.total ?? rawList.length);
+      const responsePages = Number(body?.totalPages ?? body?.pagination?.totalPages ?? body?.pages);
+      const messagePages = Number(body?.message?.match(/page\s+\d+\s*\/\s*(\d+)/i)?.[1]);
+      const pageCount = Number.isFinite(responsePages) && responsePages > 0 ? responsePages : messagePages;
+      const estimatedTotal = pageCount > 0
+        ? (pageCount - 1) * limit + rawList.length
+        : rawList.length >= limit ? page * limit + 1 : (page - 1) * limit + rawList.length;
+      const totalCount = Number(body?.total ?? body?.pagination?.total ?? body?.meta?.total ?? estimatedTotal);
       setTotal(Number.isFinite(totalCount) ? totalCount : 0);
     } catch (err) {
       console.error('Erreur fetchActifs:', err);
@@ -125,7 +143,7 @@ const VirementDroit = () => {
     }
   };
 
-  useEffect(() => { fetchActifs(); }, [page, limit, filterSearch, filterSiteId, filterProductId, filterDetenteurId]);
+  useEffect(() => { fetchActifs(); }, [page, limit, filterSearch, productDecimals, user]);
 
   const resolveRecipientByCode = async (code) => {
     setRecipientLookupLoading(true);
@@ -199,9 +217,9 @@ const VirementDroit = () => {
         return;
       }
 
-      const detentaireId = typeof actif?.detentaire === 'object'
+      const detentaireId = actif?.detentaireId || (typeof actif?.detentaire === 'object'
         ? actif.detentaire?._id || actif.detentaire?.id
-        : actif?.detentaire;
+        : actif?.detentaire);
       if (!detentaireId) {
         toast.error('Détenteur introuvable pour ce dépôt');
         setLoadingVirement(false);
@@ -541,7 +559,7 @@ const VirementDroit = () => {
                     <Input
                       type="number"
                       min={0}
-                      step="any"
+                      step={getQuantityStepString(actif)}
                       max={actif?.quantiteMaxTransferable ?? undefined}
                       value={form.quantite}
                       onChange={(e) => {

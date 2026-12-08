@@ -256,7 +256,6 @@ function PassifsTableOrList({ loading, passifs, dateFormat, isDesktop, onShowDet
 							<TableHead className="text-xs text-neutral-600">Adresse dépôt</TableHead>
 							<TableHead className="text-xs text-neutral-600 text-center">Quantité</TableHead>
 							<TableHead className="text-xs text-neutral-600">Ayant droit</TableHead>
-							<TableHead className="text-xs text-neutral-600">Rôle</TableHead>
 							<TableHead className="text-xs text-neutral-600">Type</TableHead>
 							<TableHead className="text-xs text-neutral-600">Statut</TableHead>
 							<TableHead
@@ -286,7 +285,6 @@ function PassifsTableOrList({ loading, passifs, dateFormat, isDesktop, onShowDet
 									<TableCell className="text-sm truncate max-w-35" title={item.depotAdresse || '-'}>{item.depotAdresse || '-'}</TableCell>
 									<TableCell className="text-sm text-center font-medium">{formatThousands(getQuantiteAffichee(item))}</TableCell>
 									<TableCell className="text-sm truncate max-w-xs" title={renderEmail(item.ayantDroit || item.ayant_droit || item.ayantDroitId)}>{renderEmail(item.ayantDroit || item.ayant_droit || item.ayantDroitId)}</TableCell>
-									<TableCell className="text-sm">{item.displayRole === 'DEBITEUR' ? 'Débiteur' : 'Créancier'}</TableCell>
 									<TableCell className="text-sm">
 										<Badge className={`text-xs ${typeBadge.className} px-2 py-0.5 rounded`}>
 											{typeBadge.label}
@@ -352,7 +350,6 @@ function PassifsTableOrList({ loading, passifs, dateFormat, isDesktop, onShowDet
 									<div>{quantite !== undefined && quantite !== null ? formatThousands(quantite) : '-'}</div>
 								</div>
 								<div className="text-xs text-neutral-600 break-all">Détenteur: {renderName(item.detentaire || item.detentaire)}</div>
-								<div className="text-xs text-neutral-600">Rôle: {item.displayRole === 'DEBITEUR' ? 'Débiteur' : 'Créancier'}</div>
 								<div className="flex flex-wrap gap-1 sm:justify-end">
 									<Badge className={`text-xs ${typeBadge.className} px-2 py-0.5 rounded`}>{typeBadge.label}</Badge>
 									<Badge className={`text-xs ${statusBadge.className} px-2 py-0.5 rounded`}>{statusBadge.label}</Badge>

@@ -3,7 +3,7 @@ import usePageTitle from '../../utils/usePageTitle.jsx';
 import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
 import { getProfile } from '../../services/auth.service';
-import { getUserTransactions, getTransactionById } from '../../services/transaction.service';
+import { getUserTransactions, getTransactionById, cancelTransaction } from '../../services/transaction.service';
 import { getAccessToken } from '../../services/token.service';
 import { getMyVirements } from '../../services/ledger.service';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../../components/ui/select';
@@ -18,6 +18,8 @@ import {
   DialogClose,
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
 import { toast } from 'sonner';
 import useScreenType from '../../utils/useScreenType';
 import useDateFormat from '../../utils/useDateFormat.jsx';
@@ -55,9 +57,10 @@ const getTypeIcon = (type) => {
 
 const getStatusIcon = (status) => {
   const key = String(status || '').toUpperCase();
-  if (key.includes('PENDING') || key.includes('ATTENTE')) return ScheduleIcon;
+  if (key.includes('PENDING') || key.includes('ATTENTE') || key.includes('AWAIT')) return ScheduleIcon;
   if (key.includes('APPROV') || key.includes('APPROUV')) return CheckCircleIcon;
   if (key.includes('REJECT') || key.includes('REJET')) return CancelIcon;
+  if (key.includes('CANCEL')) return CancelIcon;
   return HelpOutlineIcon;
 };
 
@@ -82,6 +85,11 @@ const MesTransactions = () => {
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [selectedTransactionDetails, setSelectedTransactionDetails] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [cancelMotif, setCancelMotif] = useState('');
+  const [cancelLoading, setCancelLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [resolvedUserId, setResolvedUserId] = useState('');
+  const currentUserId = String(user?._id || user?.id || user?.sub || user?.userId || resolvedUserId || '');
 
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
@@ -119,6 +127,7 @@ const MesTransactions = () => {
             throw new Error("Impossible de récupérer l'identifiant utilisateur");
           }
         }
+        setResolvedUserId(String(userId || ''));
 
         const res = await getUserTransactions(userId, params, token);
 
@@ -136,7 +145,27 @@ const MesTransactions = () => {
     };
 
     fetchTransactions();
-  }, [page, limit, typeFilter, statusFilter, order, productIdFilter]);
+  }, [page, limit, typeFilter, statusFilter, order, productIdFilter, reloadKey, user]);
+
+  const handleCancelTransaction = async () => {
+    const transaction = selectedTransactionDetails;
+    const id = transaction?._id || transaction?.id;
+    if (!id) return;
+    setCancelLoading(true);
+    try {
+      const token = getAccessToken() || localStorage.getItem('token');
+      await cancelTransaction(id, cancelMotif.trim(), token);
+      toast.success('Transaction annulée');
+      setDetailOpen(false);
+      setSelectedTransactionDetails(null);
+      setCancelMotif('');
+      setReloadKey((value) => value + 1);
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Impossible d’annuler cette transaction');
+    } finally {
+      setCancelLoading(false);
+    }
+  };
 
   // Fonction de gestion de l'action "Voir détails"
   const handleViewDetails = async (transactionId) => {
@@ -231,6 +260,9 @@ const MesTransactions = () => {
                   <SelectItem value="DEPOT">Dépôt</SelectItem>
                   <SelectItem value="RETRAIT">Retrait</SelectItem>
                   <SelectItem value="INITIALIZATION">Initialisation</SelectItem>
+                  <SelectItem value="VENTE">Vente</SelectItem>
+                  <SelectItem value="ECHANGE">Échange</SelectItem>
+                  <SelectItem value="VIREMENT_DROIT">Virement de droit</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -245,6 +277,8 @@ const MesTransactions = () => {
                   <SelectItem value="PENDING">En attente</SelectItem>
                   <SelectItem value="APPROVED">Approuvé</SelectItem>
                   <SelectItem value="REJECTED">Rejeté</SelectItem>
+                  <SelectItem value="CANCELLED">Annulée</SelectItem>
+                  <SelectItem value="AWAITING_CONFIRMATION">À confirmer</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -298,11 +332,21 @@ const MesTransactions = () => {
                       <div><b>Date création :</b> {selectedTransactionDetails.createdAt ? dateFormat(selectedTransactionDetails.createdAt) : '-'}</div>
                       <div><b>Date approbation :</b> {selectedTransactionDetails.approvedAt ? dateFormat(selectedTransactionDetails.approvedAt) : '-'}</div>
                       <div><b>Observations :</b> {selectedTransactionDetails.observations || '-'}</div>
+                      {selectedTransactionDetails.motifAnnulation && <div><b>Motif d’annulation :</b> {selectedTransactionDetails.motifAnnulation}</div>}
+                      {selectedTransactionDetails.status === 'PENDING' && String(selectedTransactionDetails.initiatorId?._id || selectedTransactionDetails.initiatorId?.id || selectedTransactionDetails.initiatorId || '') === currentUserId && (
+                        <div className="grid gap-2 border-t pt-4">
+                          <Label htmlFor="cancelMotif">Motif d’annulation (facultatif)</Label>
+                          <Input id="cancelMotif" maxLength={500} value={cancelMotif} onChange={(event) => setCancelMotif(event.target.value)} placeholder="Précisez la raison si nécessaire" />
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="flex justify-center py-8"><Loader message="Chargement..." /></div>
                   )}
                   <div className="flex justify-end gap-2 pt-4">
+                    {selectedTransactionDetails?.status === 'PENDING' && String(selectedTransactionDetails.initiatorId?._id || selectedTransactionDetails.initiatorId?.id || selectedTransactionDetails.initiatorId || '') === currentUserId && (
+                      <Button variant="destructive" disabled={cancelLoading} onClick={handleCancelTransaction}>{cancelLoading ? 'Annulation…' : 'Annuler la transaction'}</Button>
+                    )}
                     <DialogClose asChild>
                       <Button variant="outline" status="inactive">Fermer</Button>
                     </DialogClose>

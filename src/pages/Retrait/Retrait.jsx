@@ -26,6 +26,7 @@ import { getAccessToken } from '../../services/token.service';
 import { toast } from 'sonner';
 import { TransactionType, getTransactionStatusBadgeProps } from '../../constants/transaction.enums';
 import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
+import { getQuantityStepString } from '../../utils/productPrecision.js';
 
 const Retrait = () => {
 	const { user } = useAuth();
@@ -121,6 +122,7 @@ const Retrait = () => {
 	// Données filtrées (défensif pour éviter les valeurs undefined)
 	const filteredOriginSites = detentaireSites.filter(site => (site?.siteName || '').toLowerCase().includes((siteOriginSearch || '').toLowerCase()));
 	const filteredProducts = productsOnSite.filter(item => ((item?.productId?.productName || '').toLowerCase()).includes((productSearch || '').toLowerCase()));
+	const selectedWithdrawalProduct = productsOnSite.find((item) => String(item?.productId?._id || item?.productId?.id || item?.productId || '') === String(withdrawalForm.productId));
 
 	const filteredDestinationSites = destinationSites.filter(site => (site?.siteName || '').toLowerCase().includes((siteDestinationSearch || '').toLowerCase()));
 
@@ -713,7 +715,7 @@ const Retrait = () => {
 												className="border-neutral-300"
 												type="number"
 												min="0"
-												step="any"
+								step={getQuantityStepString(selectedWithdrawalProduct)}
 												max={maxWithdrawalQty || undefined}
 																														readOnly={activeTab === 'integral'}
 												/>

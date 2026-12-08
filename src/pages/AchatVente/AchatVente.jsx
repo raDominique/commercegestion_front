@@ -18,6 +18,7 @@ import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBan
 import { Loader } from '../../components/ui/loader';
 import { formatThousands } from '../../utils/formatNumber';
 import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
+import { getQuantityStepString } from '../../utils/productPrecision.js';
 import { MemberIdLookupInput } from '../../components/commons/MemberIdLookupInput.jsx';
 
 const getUserDisplayName = (u) => u?.name || u?.userNickName || u?.userName || u?.email || '';
@@ -540,7 +541,7 @@ const AchatVente = () => {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div className="space-y-2">
                           <Label required>5. Quantité{maxQty != null ? ` (Stock: ${formatThousands(maxQty)})` : ''}</Label>
-                          <Input type="number" min="0" step="any" max={maxQty ?? undefined} value={quantite} onChange={e => {
+                          <Input type="number" min="0" step={getQuantityStepString(selectedProduct)} max={maxQty ?? undefined} value={quantite} onChange={e => {
                             const val = e.target.value;
                             if (val === '' || Number(val) <= (maxQty ?? Infinity)) setQuantite(val);
                           }} className="bg-white" />

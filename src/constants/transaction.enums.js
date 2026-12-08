@@ -10,6 +10,8 @@ export const TransactionStatus = Object.freeze({
   PENDING: 'PENDING',
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED',
+  AWAITING_CONFIRMATION: 'AWAITING_CONFIRMATION',
 });
 
 export const MovementType = Object.freeze({
@@ -63,6 +65,10 @@ const STATUS_BADGE_MAP = {
   REJECTED: { className: 'bg-red-50 text-red-700 border-red-200', label: 'Rejeté' },
   REJETE: { className: 'bg-red-50 text-red-700 border-red-200', label: 'Rejeté' },
   REJETEE: { className: 'bg-red-50 text-red-700 border-red-200', label: 'Rejeté' },
+  CANCELLED: { className: 'bg-neutral-100 text-neutral-700 border-neutral-300', label: 'Annulée' },
+  ANNULE: { className: 'bg-neutral-100 text-neutral-700 border-neutral-300', label: 'Annulée' },
+  AWAITINGCONFIRMATION: { className: 'bg-blue-50 text-blue-700 border-blue-200', label: 'À confirmer' },
+  ACONFIRMER: { className: 'bg-blue-50 text-blue-700 border-blue-200', label: 'À confirmer' },
 };
 
 const TYPE_BADGE_MAP = {

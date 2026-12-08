@@ -19,10 +19,13 @@ import { useNavigate } from 'react-router';
 import { ImageWithFallback } from '../../components/commons/ImageWithFallback';
 import { getFullMediaUrl } from '../../services/media.service';
 import { getMySites } from '../../services/site.service';
+import { cancelCartOrder, getCartOrderById, getCartOrders } from '../../services/cart.service';
+import { getAccessToken } from '../../services/token.service';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
 import { Loader } from '../../components/ui/loader';
+import { getQuantityStep } from '../../utils/productPrecision.js';
 
 export default function Panier() {
   const { items, removeFromCart, updateQuantity, clearCart, getTotalPrice, checkout } = useCart();
@@ -33,6 +36,29 @@ export default function Panier() {
   const [sites, setSites] = useState([]);
   const [siteDestinationId, setSiteDestinationId] = useState('');
   const [observations, setObservations] = useState('');
+  const [orders, setOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [orderDialogOpen, setOrderDialogOpen] = useState(false);
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [orderDetailLoading, setOrderDetailLoading] = useState(false);
+  const [orderActionLoading, setOrderActionLoading] = useState(false);
+  const [cancelMotif, setCancelMotif] = useState('');
+
+  const loadOrders = async () => {
+    setOrdersLoading(true);
+    try {
+      const response = await getCartOrders({ page: 1, limit: 50 }, getAccessToken());
+      const data = response?.data?.data || response?.data || response;
+      setOrders(Array.isArray(data?.data) ? data.data : Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error('Erreur chargement commandes', error);
+      setOrders([]);
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
+  useEffect(() => { if (user) loadOrders(); }, [user]);
 
   useEffect(() => {
     const fetchSites = async () => {
@@ -62,9 +88,20 @@ export default function Panier() {
     }
     setCheckoutLoading(true);
     try {
-      await checkout({ siteDestinationId, observations: observations || undefined });
-      toast.success('Commande validée');
+      const result = await checkout({ siteDestinationId, observations: observations || undefined });
+      if (!result) return;
+      if (result.status === 'error') {
+        toast.error(result.message || 'La commande n’a pas pu être créée');
+        return;
+      }
+      if (result.status === 'partial_success') {
+        toast.warning(result.message || 'Commande partielle : certains articles restent dans le panier');
+        (result.errors || []).slice(0, 4).forEach((error) => toast.error(`${error.productName || 'Article'} : ${error.reason || 'non placé'}`));
+      } else {
+        toast.success(result.message || 'Commande validée');
+      }
       setCheckoutOpen(false);
+      await loadOrders();
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Erreur lors de la validation de la commande');
     } finally {
@@ -154,16 +191,16 @@ export default function Panier() {
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                             <div className="flex items-center gap-4">
                               <button
-                                onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                                onClick={() => updateQuantity(item.id, Math.max(0, Number((item.quantity - getQuantityStep(item)).toFixed(6))))}
                                 aria-label="Réduire quantité"
                                 className="w-8 h-8 rounded-md border border-neutral-300 flex items-center justify-center hover:bg-neutral-50 transition-colors"
-                                disabled={item.quantity <= 1}
+                                disabled={item.quantity <= getQuantityStep(item)}
                               >
                                 <RemoveIcon className="w-4 h-4" />
                               </button>
                               <span className="text-neutral-900 w-12 text-center font-medium">{item.quantity}</span>
                               <button
-                                onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                                onClick={() => updateQuantity(item.id, Number((item.quantity + getQuantityStep(item)).toFixed(6)))}
                                 aria-label="Augmenter quantité"
                                 className="w-8 h-8 rounded-md border border-neutral-300 flex items-center justify-center hover:bg-neutral-50 transition-colors"
                                 disabled={item.quantity >= item.stock}
@@ -237,7 +274,74 @@ export default function Panier() {
             </div>
           </div>
         )}
+
+        <section className="space-y-4 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold text-neutral-900">Suivi de mes commandes</h2>
+              <p className="text-sm text-neutral-600">Le statut est actualisé à partir des réponses des vendeurs.</p>
+            </div>
+            <Button variant="outline" disabled={ordersLoading} onClick={loadOrders}>Actualiser</Button>
+          </div>
+          {ordersLoading ? <div className="flex justify-center py-8"><Loader message="Chargement des commandes…" /></div> : orders.length === 0 ? (
+            <Card className="border-neutral-200 bg-white p-6 text-center text-neutral-500">Aucune commande pour le moment.</Card>
+          ) : <div className="space-y-3">
+            {orders.map((order) => {
+              const orderId = order._id || order.id || order.orderId;
+              const status = order.status || order.statut || 'PENDING';
+              const style = status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : status === 'PARTIALLY_APPROVED' ? 'bg-amber-50 text-amber-700 border-amber-200' : ['REJECTED', 'CANCELLED'].includes(status) ? 'bg-neutral-100 text-neutral-700 border-neutral-200' : 'bg-blue-50 text-blue-700 border-blue-200';
+              const itemsCount = (order.items || order.articles || []).length;
+              return <Card key={orderId} className="flex flex-col justify-between gap-4 border-neutral-200 bg-white p-4 sm:flex-row sm:items-center">
+                <div className="space-y-2"><div className="font-semibold text-neutral-900">Commande {order.orderNumber || order.numeroCommande || String(orderId || '').slice(-8)}</div><div className="flex flex-wrap items-center gap-2"><Badge className={style}>{status.replaceAll('_', ' ')}</Badge><span className="text-sm text-neutral-500">{itemsCount} article(s)</span>{order.total != null && <span className="text-sm text-neutral-600">Total : {Number(order.total).toLocaleString()} Ar</span>}</div><div className="text-xs text-neutral-500">{order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}</div></div>
+                <Button variant="outline" onClick={async () => {
+                  setOrderDialogOpen(true); setSelectedOrder(null); setCancelMotif(''); setOrderDetailLoading(true);
+                  try { const response = await getCartOrderById(orderId, getAccessToken()); const body = response?.data?.data || response?.data || response; setSelectedOrder(Array.isArray(body) ? body[0] : body); }
+                  catch (error) { toast.error(error?.response?.data?.message || 'Impossible de charger la commande'); setOrderDialogOpen(false); }
+                  finally { setOrderDetailLoading(false); }
+                }}>Voir le suivi</Button>
+              </Card>;
+            })}
+          </div>}
+        </section>
       </div>
+
+      <Dialog open={orderDialogOpen} onOpenChange={setOrderDialogOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Détail de la commande</DialogTitle>
+            <DialogDescription>État des transactions de vente associées à cette commande.</DialogDescription>
+          </DialogHeader>
+          {orderDetailLoading || !selectedOrder ? <div className="flex justify-center py-8"><Loader message="Chargement…" /></div> : <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2"><span className="font-medium">Statut global :</span><Badge>{(selectedOrder.status || selectedOrder.statut || 'PENDING').replaceAll('_', ' ')}</Badge></div>
+            <div className="space-y-2">{(selectedOrder.items || selectedOrder.articles || []).map((item, index) => {
+              const itemStatus = item.transactionStatus || item.status || '—';
+              return <div key={item._id || item.transactionId || index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-neutral-200 p-3">
+                <div><div className="font-medium text-neutral-900">{item.productName || item.name || item.productId?.productName || 'Article'}</div><div className="text-sm text-neutral-500">Quantité : {item.quantite ?? item.quantity ?? '-'}{item.transactionId && <span> · Transaction {String(item.transactionId).slice(-8)}</span>}</div></div>
+                <Badge className={itemStatus === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : itemStatus === 'PENDING' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-neutral-100 text-neutral-600 border-neutral-200'}>{itemStatus.replaceAll('_', ' ')}</Badge>
+              </div>;
+            })}</div>
+            {(selectedOrder.status || selectedOrder.statut) === 'PENDING' && <div className="grid gap-2 border-t pt-4"><Label htmlFor="orderCancelMotif">Motif d’annulation (facultatif)</Label><Textarea id="orderCancelMotif" maxLength={500} rows={2} value={cancelMotif} onChange={(event) => setCancelMotif(event.target.value)} placeholder="Indiquez une raison si nécessaire" /></div>}
+          </div>}
+          <DialogFooter>
+            {(selectedOrder?.status || selectedOrder?.statut) === 'PENDING' && <Button variant="destructive" disabled={orderActionLoading} onClick={async () => {
+              setOrderActionLoading(true);
+              try {
+                const response = await cancelCartOrder(selectedOrder._id || selectedOrder.id || selectedOrder.orderId, cancelMotif.trim(), getAccessToken());
+                if (response.status === 'partial_success') {
+                  toast.warning(response.message || 'Certaines transactions restent en attente');
+                  (response.errors || []).slice(0, 4).forEach((error) => toast.error(error.reason || 'Annulation impossible'));
+                } else toast.success(response.message || 'Commande annulée');
+                const refreshed = await getCartOrderById(selectedOrder._id || selectedOrder.id || selectedOrder.orderId, getAccessToken());
+                const body = refreshed?.data?.data || refreshed?.data || refreshed;
+                setSelectedOrder(Array.isArray(body) ? body[0] : body);
+                await loadOrders();
+              } catch (error) { toast.error(error?.response?.data?.message || 'Impossible d’annuler la commande'); }
+              finally { setOrderActionLoading(false); }
+            }}>{orderActionLoading ? 'Annulation…' : 'Annuler les articles en attente'}</Button>}
+            <DialogClose asChild><Button variant="outline">Fermer</Button></DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={checkoutOpen} onOpenChange={setCheckoutOpen}>
         <DialogContent>

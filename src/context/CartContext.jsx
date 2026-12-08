@@ -23,6 +23,7 @@ export function CartProvider({ children }) {
         name: item.productName || '',
         price: Number(item.prixUnitaire ?? 0),
         quantity: Number(item.quantite ?? 1),
+        decimales: Number(item.productId?.decimales ?? item.product?.decimales ?? item.decimales ?? 6),
         stock: 999,
         category: item.productCategory || '',
         image: item.productImage || '',
@@ -97,9 +98,10 @@ export function CartProvider({ children }) {
   const checkout = async (data) => {
     const token = getAccessToken();
     if (!token) { toast.error('Veuillez vous connecter'); return false; }
-    await checkoutCart(data, token);
-    setItems([]);
-    return true;
+    const response = await checkoutCart(data, token);
+    const result = response?.data || response;
+    if (result?.status === 'success' || result?.status === 'partial_success') await refreshCart();
+    return result;
   };
 
   const getTotalItems = () => items.reduce((total, item) => total + item.quantity, 0);

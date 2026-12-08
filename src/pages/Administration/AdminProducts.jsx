@@ -257,6 +257,11 @@ const AdminProducts = () => {
                   </div>
 
                   <div>
+                    <div className="text-neutral-500">Précision des quantités</div>
+                    <div className="font-medium">{detailProduct.decimales ?? 6} décimale(s)</div>
+                  </div>
+
+                  <div>
                     <div className="text-neutral-500">État</div>
                     <div className="font-medium">{detailProduct.productState || '-'}</div>
                   </div>
