@@ -32,7 +32,7 @@ import { getQuantityStepString } from '../../utils/productPrecision.js';
 const asArray = (value) => Array.isArray(value) ? value : Array.isArray(value?.data) ? value.data : Array.isArray(value?.data?.data) ? value.data.data : [];
 const entityId = (value) => String(value?._id || value?.id || value || '');
 const entityLabel = (value) => typeof value === 'string' ? value : value?.userNickName || value?.userName || value?.name || value?.productName || value?.siteName || value?.email || value?._id || '-';
-const newEcheance = () => ({ dateEcheance: '', debiteurId: '', creancierId: '', detentaireId: '', siteId: '', lignes: [{ productId: '', quantite: '' }] });
+const newEcheance = () => ({ dateEcheance: '', debiteurId: '', creancierId: '', detentaireId: '', detentaireSearch: '', detentaireSearchMode: 'id', detentaireLookupLoading: false, siteId: '', lignes: [{ productId: '', quantite: '' }] });
 const statusLabel = (status) => ({ EN_ATTENTE_SIGNATURES: 'En attente des signatures', ACTIVE: 'Active', TERMINEE: 'Terminée', ANNULEE: 'Annulée' }[status] || status || 'Statut inconnu');
 const statusClass = (status) => status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : status === 'ANNULEE' ? 'bg-neutral-100 text-neutral-600 border-neutral-200' : status === 'TERMINEE' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-amber-50 text-amber-700 border-amber-200';
 
@@ -62,6 +62,10 @@ export default function Conventions() {
   const [motif, setMotif] = useState('');
 
   const userMap = useMemo(() => new Map(users.map((member) => [entityId(member), member])), [users]);
+  const memberEmail = (value) => {
+    const member = value && typeof value === 'object' ? value : userMap.get(entityId(value));
+    return member?.userEmail || member?.email || member?.userId || entityId(value) || '-';
+  };
 
   const refreshLists = useCallback(async () => {
     setLoading(true);
@@ -90,17 +94,17 @@ export default function Conventions() {
     lignes: schedule.lignes.map((line, column) => column === lineIndex ? { ...line, [key]: value } : line),
   } : schedule));
 
-  const handlePartySearch = async (value, mode) => {
+  const findMember = async (value, mode) => {
     const query = String(value || '').trim();
+    if (mode === 'email') return getUserByEmail(query);
+    const result = await getUsers({ search: query.toUpperCase(), limit: 10 });
+    return asArray(result).find((item) => String(item?.userId || '').trim().toUpperCase() === query.toUpperCase()) || null;
+  };
+
+  const handlePartySearch = async (value, mode) => {
     setPartyLookupLoading(true);
     try {
-      let member = null;
-      if (mode === 'email') {
-        member = await getUserByEmail(query);
-      } else {
-        const result = await getUsers({ search: query.toUpperCase(), limit: 10 });
-        member = asArray(result).find((item) => String(item?.userId || '').trim().toUpperCase() === query.toUpperCase()) || null;
-      }
+      const member = await findMember(value, mode);
 
       if (!member) {
         toast.error('Membre introuvable');
@@ -121,6 +125,26 @@ export default function Conventions() {
       toast.error(error?.response?.data?.message || 'Impossible de rechercher ce membre');
     } finally {
       setPartyLookupLoading(false);
+    }
+  };
+
+  const handleHolderSearch = async (scheduleIndex, value, mode) => {
+    updateSchedule(scheduleIndex, 'detentaireLookupLoading', true);
+    try {
+      const member = await findMember(value, mode);
+      if (!member) {
+        toast.error('Détenteur introuvable');
+        return;
+      }
+
+      const id = entityId(member);
+      setUsers((items) => [...items.filter((item) => entityId(item) !== id), member]);
+      await loadSitesForSchedule(scheduleIndex, id);
+      updateSchedule(scheduleIndex, 'detentaireSearch', '');
+    } catch (error) {
+      toast.error(error?.response?.data?.message || 'Impossible de rechercher le détenteur');
+    } finally {
+      updateSchedule(scheduleIndex, 'detentaireLookupLoading', false);
     }
   };
 
@@ -278,9 +302,26 @@ export default function Conventions() {
                 <div className="flex items-center justify-between"><h2 className="font-semibold text-neutral-900">Échéance {scheduleIndex + 1}</h2>{echeances.length > 1 && <Button type="button" variant="ghost" className="text-red-600" onClick={() => setEcheances((items) => items.filter((_, index) => index !== scheduleIndex))}>Supprimer</Button>}</div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="grid gap-2"><Label required>Date d’échéance</Label><Input type="datetime-local" min={new Date().toISOString().slice(0, 16)} value={schedule.dateEcheance} onChange={(event) => updateSchedule(scheduleIndex, 'dateEcheance', event.target.value)} required /></div>
-                  <div className="grid gap-2"><Label required>Débiteur</Label><Select value={schedule.debiteurId} onValueChange={(value) => updateSchedule(scheduleIndex, 'debiteurId', value)}><SelectTrigger><SelectValue placeholder="Partie débitrice" /></SelectTrigger><SelectContent>{selectedParties.map((id) => <SelectItem key={id} value={id}>{entityLabel(userMap.get(id) || id)}</SelectItem>)}</SelectContent></Select></div>
-                  <div className="grid gap-2"><Label required>Créancier</Label><Select value={schedule.creancierId} onValueChange={(value) => updateSchedule(scheduleIndex, 'creancierId', value)}><SelectTrigger><SelectValue placeholder="Partie créancière" /></SelectTrigger><SelectContent>{selectedParties.filter((id) => id !== schedule.debiteurId).map((id) => <SelectItem key={id} value={id}>{entityLabel(userMap.get(id) || id)}</SelectItem>)}</SelectContent></Select></div>
-                  <div className="grid gap-2"><Label required>Détenteur des produits</Label><Select value={schedule.detentaireId} onValueChange={(value) => loadSitesForSchedule(scheduleIndex, value)}><SelectTrigger><SelectValue placeholder="Choisir le détenteur" /></SelectTrigger><SelectContent>{users.map((member) => <SelectItem key={entityId(member)} value={entityId(member)}>{entityLabel(member)}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="grid gap-2"><Label required>Débiteur</Label><Select value={schedule.debiteurId} onValueChange={(value) => updateSchedule(scheduleIndex, 'debiteurId', value)}><SelectTrigger><SelectValue placeholder="Partie débitrice" /></SelectTrigger><SelectContent>{selectedParties.filter((id) => id !== schedule.creancierId).map((id) => <SelectItem key={id} value={id}>{memberEmail(id)}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="grid gap-2"><Label required>Créancier</Label><Select value={schedule.creancierId} onValueChange={(value) => updateSchedule(scheduleIndex, 'creancierId', value)}><SelectTrigger><SelectValue placeholder="Partie créancière" /></SelectTrigger><SelectContent>{selectedParties.filter((id) => id !== schedule.debiteurId).map((id) => <SelectItem key={id} value={id}>{memberEmail(id)}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="grid gap-2"><Label required>Détenteur des produits</Label><MemberIdLookupInput
+                    value={schedule.detentaireSearch}
+                    searchMode={schedule.detentaireSearchMode}
+                    onSearchModeChange={(mode) => {
+                      updateSchedule(scheduleIndex, 'detentaireSearchMode', mode);
+                      updateSchedule(scheduleIndex, 'detentaireSearch', '');
+                    }}
+                    onChange={(event) => {
+                      updateSchedule(scheduleIndex, 'detentaireSearch', event.target.value);
+                      updateSchedule(scheduleIndex, 'siteId', '');
+                      if (schedule.detentaireId) loadSitesForSchedule(scheduleIndex, '');
+                    }}
+                    onSearch={(value, mode) => handleHolderSearch(scheduleIndex, value, mode)}
+                    emailLookupLoading={schedule.detentaireLookupLoading}
+                    placeholder="ID du membre (8 caractères) ou e-mail"
+                  />
+                    {schedule.detentaireId && <p className="text-xs text-neutral-600">Détenteur sélectionné : {memberEmail(schedule.detentaireId)}</p>}
+                  </div>
                   <div className="grid gap-2 sm:col-span-2"><Label required>Site du détenteur</Label><Select value={schedule.siteId} onValueChange={(value) => updateSchedule(scheduleIndex, 'siteId', value)} disabled={!schedule.detentaireId}><SelectTrigger><SelectValue placeholder="Choisir le site" /></SelectTrigger><SelectContent>{(sitesBySchedule[scheduleIndex] || []).map((site) => <SelectItem key={entityId(site)} value={entityId(site)}>{entityLabel(site)}</SelectItem>)}</SelectContent></Select></div>
                 </div>
                 <div className="space-y-3 border-t border-neutral-100 pt-4">
@@ -313,7 +354,7 @@ export default function Conventions() {
               const canExecute = detail.statut === 'ACTIVE' && schedule.statut === 'A_VENIR' && debtorId === currentUserId && new Date(schedule.dateEcheance).getTime() <= Date.now();
               return <Card key={entityId(schedule) || index} className="space-y-3 border-neutral-200 p-4">
                 <div className="flex flex-wrap justify-between gap-2"><div className="font-medium">Échéance {schedule.numero || index + 1} · {schedule.dateEcheance ? new Date(schedule.dateEcheance).toLocaleDateString() : '-'}</div><Badge variant="outline">{schedule.statut || 'A_VENIR'}</Badge></div>
-                <div className="grid gap-1 text-sm text-neutral-600 sm:grid-cols-2"><div>Débiteur : {entityLabel(schedule.debiteurId)}</div><div>Créancier : {entityLabel(schedule.creancierId)}</div><div>Détenteur : {entityLabel(schedule.detentaireId)}</div><div>Site : {entityLabel(schedule.siteId)}</div></div>
+                <div className="grid gap-1 text-sm text-neutral-600 sm:grid-cols-2"><div>Débiteur : {memberEmail(schedule.debiteurId)}</div><div>Créancier : {memberEmail(schedule.creancierId)}</div><div>Détenteur : {memberEmail(schedule.detentaireId)}</div><div>Site : {entityLabel(schedule.siteId)}</div></div>
                 <ul className="list-disc pl-5 text-sm">{(schedule.lignes || []).map((line, lineIndex) => <li key={lineIndex}>{entityLabel(line.productId)} — {line.quantite}</li>)}</ul>
                 {canExecute && <Button size="sm" disabled={actionLoading} onClick={() => executeEcheance(schedule)}>{actionLoading ? 'Exécution…' : 'Exécuter l’échéance'}</Button>}
               </Card>;
