@@ -1,658 +1,301 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import usePageTitle from '../../utils/usePageTitle.jsx';
-import { getShopItems } from '../../services/shop-available.service.js';
-import { getFullMediaUrl } from '../../services/media.service.js';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card.jsx';
+import { Card } from '../../components/ui/card.jsx';
 import { Badge } from '../../components/ui/badge.jsx';
 import { Button } from '../../components/ui/button.jsx';
-import { useAuth } from '../../context/AuthContext';
-import { useCart } from '../../context/CartContext';
-import { toast } from 'sonner';
-import { formatThousands } from '../../utils/formatNumber.js';
 import { Input } from '../../components/ui/input.jsx';
 import { Label } from '../../components/ui/label.jsx';
-import { Textarea } from '../../components/ui/textarea.jsx';
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '../../components/ui/select.jsx';
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableCell,
-} from '../../components/ui/table.jsx';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '../../components/ui/dialog.jsx';
+import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../../components/ui/select.jsx';
+import { Loader } from '../../components/ui/loader.jsx';
+import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '../../components/ui/table.jsx';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../../components/ui/dialog.jsx';
+import { toast } from 'sonner';
+import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
 import PaginationControls from '../../components/commons/PaginationControls.jsx';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
-import { getMySites } from '../../services/site.service.js';
-import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
-import ShoppingCartCheckoutIcon from '@mui/icons-material/ShoppingCartCheckout';
-import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import { Loader } from '../../components/ui/loader';
+import { getExchangeOffers, buyExchangeOffer } from '../../services/exchange.service';
+import { getMyDepositsAtOthers } from '../../services/transaction.service';
+import { getAccessToken } from '../../services/token.service';
+import { getFullMediaUrl } from '../../services/media.service';
+import { formatThousands } from '../../utils/formatNumber.js';
+import { getProductDecimals, getQuantityStepString } from '../../utils/productPrecision.js';
+import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
 
-const sortOptions = [
-  { value: 'createdAt', label: 'Date de création' },
-  { value: 'productName', label: 'Nom du produit' },
-  { value: 'codeCPC', label: 'Code CPC' },
-  { value: 'prixUnitaire', label: 'Prix unitaire' },
-];
-const orderOptions = [
-  { value: 1, label: 'Ascendant' },
-  { value: -1, label: 'Descendant' },
-];
+const getId = (value) => {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  return String(value._id || value.id || '');
+};
+
+const getOffers = (response) => {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.data)) return response.data;
+  if (Array.isArray(response?.data?.data)) return response.data.data;
+  return [];
+};
+
+const getProduct = (offer, side) => offer?.[`product${side}Id`] || offer?.[`product${side}`] || {};
+const getProductLabel = (product) => typeof product === 'string' ? product : product?.productName || product?.name || product?.codeCPC || '-';
+const getHolder = (offer) => offer?.detentaireAId || offer?.detenteurA || offer?.detentaireA || offer?.vendeurId || offer?.vendeur || null;
+const getHolderLabel = (holder) => typeof holder === 'string' ? holder : holder?.userNickName || holder?.userEmail || holder?.email || holder?.userName || holder?.name || '-';
+const getSiteLabel = (site) => typeof site === 'string' ? site : site?.siteName || site?.name || '-';
+const asList = (response) => Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : Array.isArray(response?.data?.data) ? response.data.data : [];
 
 const Marketplace = () => {
-  const { user, isAuthenticated } = useAuth();
-  const { items, addToCart, removeFromCart, updateQuantity, clearCart, getTotalPrice, checkout } = useCart();
+  const { user } = useAuth();
   usePageTitle('Marketplace');
-  const [products, setProducts] = useState([]);
+  const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
-  const [fournisseurId, setFournisseurId] = useState('all');
+  const [limit, setLimit] = useState(20);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
-  const [sort, setSort] = useState('createdAt');
-  const [order, setOrder] = useState(-1);
-  const [addingId, setAddingId] = useState(null);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [selectedShopItem, setSelectedShopItem] = useState(null);
-  const [sites, setSites] = useState([]);
-  const [siteDestinationId, setSiteDestinationId] = useState('');
-  const [observations, setObservations] = useState('');
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [cartQuantityDrafts, setCartQuantityDrafts] = useState({});
-  const [updatingQuantityId, setUpdatingQuantityId] = useState(null);
+  const [selectedOffer, setSelectedOffer] = useState(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [quantity, setQuantity] = useState('');
+  const [buyerPaymentOptions, setBuyerPaymentOptions] = useState([]);
+  const [selectedPayment, setSelectedPayment] = useState('automatic');
+  const [buying, setBuying] = useState(false);
 
-  useEffect(() => {
-    const fetchProducts = async () => {
+  const loadOffers = async (pageOverride = page, limitOverride = limit) => {
+    try {
       setLoading(true);
-      try {
-        const params = {
-          page,
-          limit,
-          search,
-          sortBy: sort,
-          order: order === 1 ? 'asc' : 'desc',
-        };
-        if (fournisseurId && fournisseurId !== 'all') {
-          params.fournisseurId = fournisseurId;
-          params.vendeurId = fournisseurId;
+      const response = await getExchangeOffers({ page: pageOverride, limit: limitOverride, sort: 'recent' }, getAccessToken());
+      const rows = getOffers(response);
+      setOffers(rows);
+      const count = Number(response?.total ?? response?.pagination?.total ?? response?.data?.total ?? rows.length);
+      setTotal(Number.isFinite(count) ? count : rows.length);
+    } catch (error) {
+      console.error('Erreur lors du chargement des offres publiques:', error);
+      setOffers([]);
+      setTotal(0);
+      toast.error(error?.response?.data?.message || 'Impossible de charger les offres publiques');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { loadOffers(); }, [page, limit]);
+
+  const visibleOffers = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase('fr');
+    if (!query) return offers;
+    return offers.filter((offer) => [
+      getProductLabel(getProduct(offer, 'A')),
+      getProductLabel(getProduct(offer, 'B')),
+      getHolderLabel(getHolder(offer)),
+      offer?.depotAId?.siteName,
+    ].some((value) => String(value || '').toLocaleLowerCase('fr').includes(query)));
+  }, [offers, search]);
+
+  const openBuyDialog = async (offer) => {
+    setSelectedOffer(offer);
+    setQuantity('');
+    setSelectedPayment('automatic');
+    setBuyerPaymentOptions([]);
+    setDialogOpen(true);
+    try {
+      const productBId = getId(getProduct(offer, 'B'));
+      const response = await getMyDepositsAtOthers({ page: 1, limit: 100, productId: productBId }, getAccessToken());
+      const deposits = asList(response?.data || response);
+      const exactLocations = Array.isArray(offer.acceptedPaymentLocations) ? offer.acceptedPaymentLocations : [];
+      const acceptedHolderIds = (offer.acceptedDetenteurBIds || offer.acceptedDetenteursB || offer.acceptedDetenteurs || []).map(getId);
+      const options = deposits.filter((deposit) => {
+        const holderId = getId(deposit.detentaireId || deposit.detentaire || deposit.detenteurId);
+        const siteId = getId(deposit.siteDestinationId || deposit.siteId || deposit.depotId);
+        const available = Number(deposit.quantiteDisponible ?? deposit.quantiteMaxTransferable ?? deposit.quantiteDetenue ?? deposit.quantite ?? 0);
+        if (available <= 0 || (deposit.status && deposit.status !== 'APPROVED')) return false;
+        if (exactLocations.length || acceptedHolderIds.length) {
+          return exactLocations.some((location) => getId(location.detenteurId) === holderId && getId(location.siteId) === siteId)
+            || acceptedHolderIds.includes(holderId);
         }
-        const res = await getShopItems(params);
-        setProducts(res.data || []);
-        setTotal(res.total || 0);
-      } catch {
-        setProducts([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchProducts();
-  }, [page, limit, search, sort, order, fournisseurId]);
-
-  useEffect(() => {
-    const fetchSites = async () => {
-      try {
-        const res = await getMySites({ limit: 100, page: 1 });
-        const data = Array.isArray(res?.data?.data) ? res.data.data : Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-        setSites(data);
-      } catch {
-        setSites([]);
-      }
-    };
-    fetchSites();
-  }, []);
-
-  useEffect(() => {
-    setCartQuantityDrafts(prev => {
-      const next = {};
-      items.forEach(item => {
-        next[item.id] = prev[item.id] ?? String(item.quantity);
+        return holderId === getId(getHolder(offer));
+      }).map((deposit) => {
+        const holder = deposit.detentaireId || deposit.detentaire || deposit.detenteurId;
+        const site = deposit.siteDestinationId || deposit.siteId || deposit.depotId;
+        return {
+          detenteurId: getId(holder),
+          siteId: getId(site),
+          label: `${getHolderLabel(holder)} — ${getSiteLabel(site)}`,
+        };
       });
-      return next;
-    });
-  }, [items]);
+      setBuyerPaymentOptions(options.filter((option, index) => options.findIndex((other) => other.detenteurId === option.detenteurId && other.siteId === option.siteId) === index));
+    } catch {
+      setBuyerPaymentOptions([]);
+    }
+  };
 
-  const vendors = Array.from(new Map(
-    products
-      .map(i => i.vendeurId || i.vendeur)
-      .filter(Boolean)
-      .map(v => [v._id, v])
-  ).values());
+  const productA = selectedOffer ? getProduct(selectedOffer, 'A') : null;
+  const productB = selectedOffer ? getProduct(selectedOffer, 'B') : null;
+  const expectedB = selectedOffer && quantity
+    ? Math.round(Number(quantity) * Number(selectedOffer.tauxEchange || 0) * (10 ** getProductDecimals(productB))) / (10 ** getProductDecimals(productB))
+    : null;
 
-  const handleAddToCart = async (item) => {
-    if (!isAuthenticated) {
-      toast.error('Veuillez vous connecter pour ajouter au panier');
+  const handleBuy = async () => {
+    const amount = Number(quantity);
+    if (!selectedOffer || !Number.isFinite(amount) || amount <= 0 || amount > Number(selectedOffer.quantiteA)) {
+      toast.error('Saisissez une quantité positive qui ne dépasse pas l’offre.');
       return;
     }
-
-    const shopId = item._id || item.id;
-    setAddingId(shopId);
+    const token = getAccessToken();
+    if (!token) {
+      toast.error('Authentification requise');
+      return;
+    }
+    const location = buyerPaymentOptions.find((option) => `${option.detentaireId}|${option.siteId}` === selectedPayment);
     try {
-      await addToCart(shopId, 1);
+      setBuying(true);
+      const response = await buyExchangeOffer(getId(selectedOffer), {
+        quantiteA: amount,
+        ...(location ? { detentaireBId: location.detentaireId, depotBId: location.siteId } : {}),
+      }, token);
+      toast.success(response?.message || 'Échange effectué.');
+      setDialogOpen(false);
+      setSelectedOffer(null);
+      await loadOffers();
+    } catch (error) {
+      console.error('Erreur lors de l’achat d’une offre publique:', error);
+      toast.error(getTransactionErrorMessage(error, 'Impossible d’acheter cette offre'));
     } finally {
-      setAddingId(null);
+      setBuying(false);
     }
   };
 
-  const handleShowDetail = (item) => {
-    setSelectedShopItem(item);
-    setDetailOpen(true);
-  };
+  if (user && user.userValidated === false) return <div className="mx-auto px-4 md:px-6"><UserNotValidatedBanner /></div>;
 
-  const handleCheckout = async () => {
-    if (items.length === 0) {
-      toast.error('Le panier est vide');
-      return;
-    }
-    if (!siteDestinationId) {
-      toast.error('Veuillez sélectionner un site de livraison');
-      return;
-    }
-
-    setCheckoutLoading(true);
-    try {
-      await checkout({ siteDestinationId, observations: observations || undefined });
-      toast.success('Commande validée');
-      setSiteDestinationId('');
-      setObservations('');
-    } catch (err) {
-      toast.error(err?.response?.data?.message || 'Erreur lors de la validation de la commande');
-    } finally {
-      setCheckoutLoading(false);
-    }
-  };
-
-  const handleCartQuantityChange = (itemId, value) => {
-    setCartQuantityDrafts(prev => ({ ...prev, [itemId]: value }));
-  };
-
-  const handleValidateCartQuantity = async (item) => {
-    const draftValue = cartQuantityDrafts[item.id] ?? String(item.quantity);
-    const quantity = Number(draftValue);
-
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      toast.error('Veuillez saisir une quantité supérieure à 0');
-      return;
-    }
-
-    if (item.stock != null && quantity > Number(item.stock)) {
-      toast.error('Quantité supérieure au stock disponible');
-      return;
-    }
-
-    if (quantity === item.quantity) {
-      return;
-    }
-
-    setUpdatingQuantityId(item.id);
-    try {
-      const updated = await updateQuantity(item.id, quantity);
-      if (updated !== false) {
-        setCartQuantityDrafts(prev => ({ ...prev, [item.id]: String(quantity) }));
-      }
-    } finally {
-      setUpdatingQuantityId(null);
-    }
-  };
-
-  if (user && user.userValidated === false) {
-    return (
-      <div className="px-4 md:px-6 mx-auto">
-        <UserNotValidatedBanner />
-      </div>
-    );
-  }
   return (
-    <div className="px-4 md:px-6 mx-auto">
-      <Tabs defaultValue="products">
-        <TabsList>
-          <TabsTrigger value="products">Produits à vendre</TabsTrigger>
-          <TabsTrigger value="checkout">Achat rapide</TabsTrigger>
-        </TabsList>
+    <div className="mx-auto px-4 md:px-6 space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="mb-2 text-2xl text-neutral-900">Marketplace</h1>
+          <p className="text-sm text-neutral-600">Offres publiques d’échange entre membres.</p>
+        </div>
+        <Button variant="outline" disabled={loading} onClick={() => loadOffers()}>Actualiser</Button>
+      </div>
 
-        <TabsContent value="products" className="space-y-6">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div>
-              <h1 className="text-2xl text-neutral-900 mb-2">Marketplace</h1>
-              <p className="text-sm text-neutral-600">Les produits disponibles à l'achat</p>
-            </div>
+      <Input
+        placeholder="Rechercher un produit ou un détenteur dans cette page"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        className="max-w-lg bg-white"
+      />
+
+      {loading ? <div className="flex justify-center py-12"><Loader message="Chargement des offres…" /></div> : visibleOffers.length === 0 ? (
+        <Card className="p-10 text-center text-neutral-500">Aucune offre publique trouvée.</Card>
+      ) : (
+        <>
+          <div className="hidden xl:block overflow-x-auto rounded-md border border-neutral-200 bg-white">
+            <Table>
+              <TableHeader><TableRow>
+                <TableHead>Produit proposé</TableHead>
+                <TableHead>Quantité</TableHead>
+                <TableHead>Contrepartie</TableHead>
+                <TableHead>Taux d’échange</TableHead>
+                <TableHead>Détenteur</TableHead>
+                <TableHead>Dépôt</TableHead>
+                <TableHead>Accepté par</TableHead>
+                <TableHead className="text-right">Action</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>{visibleOffers.map((offer) => {
+                const holder = getHolder(offer);
+                const isMine = getId(offer.vendeurId || offer.vendeur || offer.createdBy) === getId(user);
+                const accepted = offer.acceptedDetenteurBIds || offer.acceptedDetenteursB || offer.acceptedDetenteurs || [];
+                return <TableRow key={getId(offer)}>
+                  <TableCell className="font-medium">{getProductLabel(getProduct(offer, 'A'))}</TableCell>
+                  <TableCell>{formatThousands(offer.quantiteA)}</TableCell>
+                  <TableCell>{getProductLabel(getProduct(offer, 'B'))}</TableCell>
+                  <TableCell>{formatThousands(offer.tauxEchange)}</TableCell>
+                  <TableCell>{getHolderLabel(holder)}</TableCell>
+                  <TableCell>{getSiteLabel(offer.depotAId)}</TableCell>
+                  <TableCell>{offer.acceptedPaymentLocations?.length ? `${offer.acceptedPaymentLocations.length} site(s)` : accepted.length ? `${accepted.length} détenteur(s)` : 'Selon disponibilité'}</TableCell>
+                  <TableCell className="text-right whitespace-nowrap">
+                    {isMine && <Badge variant="secondary" className="mr-2">Votre offre</Badge>}
+                    <Button size="sm" color="default" onClick={() => openBuyDialog(offer)}>Acheter l’offre</Button>
+                  </TableCell>
+                </TableRow>;
+              })}</TableBody>
+            </Table>
           </div>
 
-          <div className="flex flex-col md:flex-row md:items-center gap-4">
-            <div className="w-full md:w-64">
-              <Input
-                type="text"
-                placeholder="Rechercher par nom"
-                className="bg-white"
-                value={search}
-                onChange={e => { setPage(1); setSearch(e.target.value); }}
-              />
-            </div>
-
-            <div className="w-full md:w-48">
-              <Select value={sort} onValueChange={v => { setPage(1); setSort(v); }}>
-                <SelectTrigger className="bg-white">
-                  <SelectValue placeholder="Trier par" />
-                </SelectTrigger>
-                <SelectContent>
-                  {sortOptions.map(opt => (
-                    <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="w-full md:w-40">
-              <Select value={String(order)} onValueChange={v => { setPage(1); setOrder(Number(v)); }}>
-                <SelectTrigger className="bg-white">
-                  <SelectValue placeholder="Ordre" />
-                </SelectTrigger>
-                <SelectContent>
-                  {orderOptions.map(opt => (
-                    <SelectItem key={opt.value} value={String(opt.value)}>{opt.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="w-full md:w-24">
-              <Select value={String(limit)} onValueChange={v => { setPage(1); setLimit(Number(v)); }}>
-                <SelectTrigger className="bg-white">
-                  <SelectValue placeholder="Limite" />
-                </SelectTrigger>
-                <SelectContent>
-                  {[10, 20, 50].map(n => (
-                    <SelectItem key={n} value={String(n)}>{n} / page</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="w-full md:w-56">
-              <Select value={fournisseurId} onValueChange={v => { setPage(1); setFournisseurId(v); }}>
-                <SelectTrigger className="bg-white">
-                  <SelectValue placeholder="Tous les fournisseurs" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Tous les fournisseurs</SelectItem>
-                  {vendors.map(v => (
-                    <SelectItem key={v._id} value={v._id}>{v.userNickName}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="flex justify-center py-8"><Loader message="Chargement..." /></div>
-          ) : products.length === 0 ? (
-            <div className="text-center text-neutral-400 py-12">Aucun produit trouvé</div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-              {products.map(item => {
-                const product = item.productId || item.produit || {};
-                const vendeur = item.vendeurId || item.vendeur || null;
-                const site = item.siteId || item.site || {};
-                const key = item._id || item.id || product._id || product.id;
-                return (
-                  <Card key={key} className="border border-neutral-200 bg-white rounded-lg overflow-hidden">
-                    <CardHeader className="p-0">
-                      <div className="relative">
-                        <img
-                          src={getFullMediaUrl(product.productImage)}
-                          alt={product.productName}
-                          className="w-full h-40 object-cover"
-                        />
-                        <div className="absolute top-3 right-3 bg-white/95 text-sm text-neutral-900 px-2 py-1 rounded-md border border-neutral-200 font-bold">
-                          {item.prixUnitaire != null ? `${formatThousands(item.prixUnitaire)} Ar` : '-'}
-                        </div>
-                      </div>
-                      <div className="px-4 py-3">
-                        <CardTitle className="text-lg font-semibold text-neutral-900 line-clamp-2 mb-1">{product.productName}</CardTitle>
-                        {product.productCategory && (
-                          <Badge variant="secondary" className="mt-1">{product.productCategory}</Badge>
-                        )}
-                      </div>
-                    </CardHeader>
-                    <CardContent className="px-4 py-3">
-                      <div className="flex flex-col gap-2">
-                        <div className="text-sm text-neutral-700"><span className="font-bold">Code CPC:</span> {product.codeCPC || '-'}</div>
-                        <div className="text-sm text-neutral-700"><span className="font-bold">Quantité:</span> {item.quantite != null ? formatThousands(item.quantite) : '-'}</div>
-                        <div className="text-sm text-neutral-700"><span className="font-bold">Fournisseur:</span> {vendeur?.userNickName || product.productOwnerId || '-'}</div>
-                        <div className="text-sm text-neutral-700"><span className="font-bold">Adresse:</span> {site?.siteAddress || '-'}</div>
-                      </div>
-                      <div className="mt-4">
-                        <Button
-                          onClick={() => handleAddToCart(item)}
-                          disabled={addingId === (item._id || item.id)}
-                          status={addingId === (item._id || item.id) ? 'loading' : 'active'}
-                          color="default"
-                          className="w-full"
-                        >
-                          {addingId === (item._id || item.id) && <Loader size="sm" className="border-white border-t-transparent shrink-0" />}
-                          <AddShoppingCartIcon className="w-4 h-4" />
-                          Ajouter au panier
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-
-          <PaginationControls page={page} total={total} limit={limit} loading={loading} onPageChange={setPage} className="mt-8" />
-        </TabsContent>
-
-        <TabsContent value="checkout" className="space-y-6">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div>
-              <h1 className="text-2xl text-neutral-900 mb-2">Achat rapide</h1>
-            </div>
-            <div className="w-full md:w-72">
-              <Input
-                type="text"
-                placeholder="Rechercher un produit"
-                className="bg-white"
-                value={search}
-                onChange={e => { setPage(1); setSearch(e.target.value); }}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
-            <Card className="border-neutral-200 bg-white overflow-hidden">
-              <div className="px-4 py-3 border-b border-neutral-200 flex items-center justify-between">
-                <h2 className="text-base font-semibold text-neutral-900">Liste des produits</h2>
-                <span className="text-sm text-neutral-500">{total} produit(s)</span>
-              </div>
-
-              {loading ? (
-                <div className="flex justify-center py-8"><Loader message="Chargement..." /></div>
-              ) : products.length === 0 ? (
-                <div className="text-center text-neutral-400 py-12">Aucun produit trouvé</div>
-              ) : (
-                <>
-                  <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-28 whitespace-nowrap">Code article</TableHead>
-                        <TableHead className="max-w-50 whitespace-nowrap">Désignation</TableHead>
-                        <TableHead className="w-32 text-right whitespace-nowrap">Prix unitaire</TableHead>
-                        <TableHead className="w-24 text-right whitespace-nowrap">Stock réel</TableHead>
-                        <TableHead className="w-24 text-right whitespace-nowrap">Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {products.map(item => {
-                        const product = item.productId || item.produit || {};
-                        const key = item._id || item.id || product._id || product.id;
-                        const shopId = item._id || item.id;
-                        return (
-                          <TableRow key={key} className="odd:bg-neutral-50">
-                            <TableCell className="font-medium text-neutral-800 whitespace-nowrap">{product.codeCPC || '-'}</TableCell>
-                            <TableCell className="text-neutral-900 max-w-50 truncate" title={product.productName || '-'}>{product.productName || '-'}</TableCell>
-                            <TableCell className="text-right whitespace-nowrap">{item.prixUnitaire != null ? formatThousands(item.prixUnitaire) : '-'}</TableCell>
-                            <TableCell className="text-right whitespace-nowrap">{item.quantite != null ? formatThousands(item.quantite) : '-'}</TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex justify-end gap-1">
-                                <Button
-                                  size="icon"
-                                  color="default"
-                                  status={addingId === shopId ? 'loading' : 'active'}
-                                  disabled={addingId === shopId}
-                                  onClick={() => handleAddToCart(item)}
-                                  title="Ajouter au panier"
-                                  aria-label="Ajouter au panier"
-                                  className="size-8"
-                                >
-                                  {addingId === shopId ? <Loader size="sm" className="border-white border-t-transparent shrink-0" /> : <AddShoppingCartIcon className="w-4 h-4" />}
-                                </Button>
-                                <Button
-                                  size="icon"
-                                  variant="outline"
-                                  onClick={() => handleShowDetail(item)}
-                                  title="Voir détails"
-                                  aria-label="Voir détails"
-                                  className="size-8 border-neutral-300"
-                                >
-                                  <InfoOutlinedIcon className="w-4 h-4" />
-                                </Button>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                  </div>
-
-                  <PaginationControls page={page} total={total} limit={limit} loading={loading} onPageChange={setPage} className="p-4" />
-                </>
-              )}
-            </Card>
-
-            <Card className="border-neutral-200 bg-white overflow-hidden">
-              <div className="px-4 py-3 border-b border-neutral-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold text-neutral-900">Panier</h2>
-                  <p className="text-sm text-neutral-500">{items.length} article(s)</p>
-                </div>
-                <div className="flex items-center gap-4 text-sm">
-                  <span className="text-neutral-600">Date : {new Date().toLocaleDateString('fr-FR')}</span>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={clearCart}
-                    disabled={items.length === 0}
-                    title="Vider le panier"
-                    aria-label="Vider le panier"
-                    className="size-8 border-neutral-300 text-red-600 hover:text-red-700 hover:bg-red-50"
-                  >
-                    <DeleteSweepIcon className="w-4 h-4" />
-                  </Button>
-                </div>
-              </div>
-
-              <div>
-                {items.length === 0 ? (
-                  <div className="text-center text-neutral-400 py-12">Aucun produit dans le panier</div>
-                ) : (
-              <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="whitespace-nowrap">Désignation</TableHead>
-                        <TableHead className="w-36 text-right whitespace-nowrap">Qté</TableHead>
-                        <TableHead className="w-28 text-right whitespace-nowrap">P.U.</TableHead>
-                        <TableHead className="w-32 text-right whitespace-nowrap">Montant</TableHead>
-                        <TableHead className="w-16 text-right whitespace-nowrap">Action</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {items.map(item => {
-                        const draftQuantity = cartQuantityDrafts[item.id] ?? String(item.quantity);
-                        const quantityChanged = draftQuantity !== String(item.quantity);
-                        const quantityIsUpdating = updatingQuantityId === item.id;
-
-                        return (
-                          <TableRow key={item.id} className="odd:bg-neutral-50">
-                            <TableCell className="font-medium text-neutral-900 whitespace-nowrap truncate max-w-40" title={item.name || '-'}>{item.name || '-'}</TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex items-center justify-end gap-1">
-                                <Input
-                                  type="number"
-                                  min="0"
-                                  max={item.stock}
-                                  step="any"
-                                  value={draftQuantity}
-                                  onChange={(event) => handleCartQuantityChange(item.id, event.target.value)}
-                                  onKeyDown={(event) => {
-                                    if (event.key === 'Enter') {
-                                      event.preventDefault();
-                                      handleValidateCartQuantity(item);
-                                    }
-                                  }}
-                                  className="h-8 w-20 bg-white text-right"
-                                />
-                                <Button
-                                  size="icon"
-                                  variant="outline"
-                                  status={quantityIsUpdating ? 'loading' : null}
-                                  disabled={quantityIsUpdating || !quantityChanged}
-                                  onClick={() => handleValidateCartQuantity(item)}
-                                  title="Valider la quantité"
-                                  aria-label="Valider la quantité"
-                                  className="size-8 border-neutral-300"
-                                >
-                                  {quantityIsUpdating ? <Loader size="sm" className="border-white border-t-transparent shrink-0" /> : <CheckCircleOutlineIcon className="w-4 h-4" />}
-                                </Button>
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right whitespace-nowrap">{formatThousands(item.price)}</TableCell>
-                            <TableCell className="text-right font-medium whitespace-nowrap">{formatThousands(item.price * item.quantity)}</TableCell>
-                            <TableCell className="text-right">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => removeFromCart(item.id)}
-                                title="Retirer du panier"
-                                aria-label="Retirer du panier"
-                                className="size-8 text-red-600 hover:text-red-700 hover:bg-red-50"
-                              >
-                                <DeleteOutlineIcon className="w-4 h-4" />
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                  </div>
-                )}
-
-                <div className="px-4 py-4 border-t border-neutral-200 space-y-4">
-                  <div className="flex items-center justify-end gap-6">
-                    <span className="text-sm font-semibold text-neutral-700 whitespace-nowrap">TOTAL</span>
-                    <span className="text-right text-base sm:text-lg font-bold text-neutral-900 wrap-break-word">{formatThousands(getTotalPrice())} Ar</span>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="grid gap-2">
-                      <Label htmlFor="siteDestinationId">Site de livraison *</Label>
-                      <Select value={siteDestinationId} onValueChange={setSiteDestinationId}>
-                        <SelectTrigger id="siteDestinationId" className="bg-white">
-                          <SelectValue placeholder="Sélectionner un site" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {sites.length === 0 ? (
-                            <div className="px-2 py-4 text-sm text-neutral-500 text-center">Aucun site de livraison disponible</div>
-                          ) : (
-                            sites.map(site => (
-                              <SelectItem key={site._id || site.id} value={site._id || site.id}>
-                                {site.siteName || site.name || site.siteAddress || site._id}
-                              </SelectItem>
-                            ))
-                          )}
-                        </SelectContent>
-                      </Select>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:hidden">
+            {visibleOffers.map((offer) => {
+              const productA = getProduct(offer, 'A');
+              const holder = getHolder(offer);
+              const isMine = getId(offer.vendeurId || offer.vendeur || offer.createdBy) === getId(user);
+              return <Card key={getId(offer)} className="overflow-hidden border-neutral-200 bg-white">
+                {productA?.productImage && <img src={getFullMediaUrl(productA.productImage)} alt={getProductLabel(productA)} className="h-40 w-full object-cover" />}
+                <div className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-neutral-900">{getProductLabel(productA)}</div>
+                      <div className="text-xs text-neutral-500">contre {getProductLabel(getProduct(offer, 'B'))}</div>
                     </div>
-
-                    <div className="grid gap-2">
-                      <Label htmlFor="observations">Observations</Label>
-                      <Textarea
-                        id="observations"
-                        value={observations}
-                        onChange={e => setObservations(e.target.value)}
-                        placeholder="Observations pour la livraison"
-                        rows={2}
-                        className="bg-white"
-                      />
-                    </div>
+                    {isMine && <Badge variant="secondary">Votre offre</Badge>}
                   </div>
-
-                  <div className="flex justify-end">
-                    <Button
-                      color="default"
-                      status={checkoutLoading ? 'loading' : 'active'}
-                      disabled={checkoutLoading || items.length === 0}
-                      onClick={handleCheckout}
-                    >
-                      {checkoutLoading && <Loader size="sm" className="border-white border-t-transparent shrink-0" />}
-                      <ShoppingCartCheckoutIcon className="w-4 h-4" />
-                      Valider l'achat
-                    </Button>
+                  <div className="grid grid-cols-2 gap-3 text-sm">
+                    <div><div className="text-xs text-neutral-500">Disponible</div>{formatThousands(offer.quantiteA)}</div>
+                    <div><div className="text-xs text-neutral-500">Taux</div>{formatThousands(offer.tauxEchange)}</div>
+                    <div><div className="text-xs text-neutral-500">Détenteur</div>{getHolderLabel(holder)}</div>
+                    <div><div className="text-xs text-neutral-500">Dépôt</div>{getSiteLabel(offer.depotAId)}</div>
                   </div>
+                  <Button color="default" className="w-full" onClick={() => openBuyDialog(offer)}>Acheter l’offre</Button>
                 </div>
-              </div>
-            </Card>
+              </Card>;
+            })}
           </div>
-        </TabsContent>
-      </Tabs>
+        </>
+      )}
 
-      <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+      <PaginationControls
+        page={page}
+        total={total}
+        limit={limit}
+        loading={loading}
+        onPageChange={setPage}
+        onLimitChange={(nextLimit) => { setLimit(nextLimit); setPage(1); }}
+        showLimitSelector
+      />
+
+      <Dialog open={dialogOpen} onOpenChange={(open) => {
+        setDialogOpen(open);
+        if (!open) {
+          setSelectedOffer(null);
+          setQuantity('');
+        }
+      }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Détail produit</DialogTitle>
-            <DialogDescription>Informations du produit disponible à la vente.</DialogDescription>
+            <DialogTitle>Acheter une offre publique</DialogTitle>
+            <DialogDescription>La contrepartie et la disponibilité du produit seront vérifiées par le backend.</DialogDescription>
           </DialogHeader>
-
-          {selectedShopItem && (() => {
-            const product = selectedShopItem.productId || selectedShopItem.produit || {};
-            const vendeur = selectedShopItem.vendeurId || selectedShopItem.vendeur || null;
-            const site = selectedShopItem.siteId || selectedShopItem.site || {};
-            return (
-              <div className="grid grid-cols-1 md:grid-cols-[160px_1fr] gap-4 text-sm">
-                <div className="w-full aspect-square bg-neutral-100 rounded-md overflow-hidden border border-neutral-200">
-                  {product.productImage ? (
-                    <img
-                      src={getFullMediaUrl(product.productImage)}
-                      alt={product.productName}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-neutral-400">-</div>
-                  )}
-                </div>
-
-                <div className="space-y-2 min-w-0">
-                  <div className="text-lg font-semibold text-neutral-900 wrap-break-word">{product.productName || '-'}</div>
-                  <div><span className="font-bold">Code CPC :</span> {product.codeCPC || '-'}</div>
-                  <div><span className="font-bold">Catégorie :</span> {product.productCategory || '-'}</div>
-                  <div><span className="font-bold">Prix unitaire :</span> {selectedShopItem.prixUnitaire != null ? `${formatThousands(selectedShopItem.prixUnitaire)} Ar` : '-'}</div>
-                  <div><span className="font-bold">Quantité disponible :</span> {selectedShopItem.quantite != null ? formatThousands(selectedShopItem.quantite) : '-'}</div>
-                  <div><span className="font-bold">Fournisseur :</span> {vendeur?.userNickName || product.productOwnerId || '-'}</div>
-                  <div><span className="font-bold">Site :</span> {site?.siteName || '-'}</div>
-                  <div><span className="font-bold">Adresse :</span> {site?.siteAddress || '-'}</div>
-                </div>
-              </div>
-            );
-          })()}
-
+          {selectedOffer && <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 rounded-md bg-neutral-50 p-3 text-sm">
+              <div><div className="text-xs text-neutral-500">Vous recevez</div>{getProductLabel(productA)}</div>
+              <div><div className="text-xs text-neutral-500">Contrepartie</div>{getProductLabel(productB)}</div>
+              <div><div className="text-xs text-neutral-500">Offre disponible</div>{formatThousands(selectedOffer.quantiteA)}</div>
+              <div><div className="text-xs text-neutral-500">Taux</div>{formatThousands(selectedOffer.tauxEchange)}</div>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="marketplace-quantity" required>Quantité à acheter</Label>
+              <Input id="marketplace-quantity" type="number" min="0" max={selectedOffer.quantiteA} step={getQuantityStepString(productA)} value={quantity} onChange={(event) => setQuantity(event.target.value)} className="bg-white" />
+            </div>
+            {buyerPaymentOptions.length > 0 ? <div className="grid gap-2">
+              <Label htmlFor="marketplace-payment">Lieu accepté pour la contrepartie</Label>
+              <Select value={selectedPayment} onValueChange={setSelectedPayment}>
+                <SelectTrigger id="marketplace-payment" className="bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="automatic">Choisir automatiquement</SelectItem>
+                  {buyerPaymentOptions.map((option) => <SelectItem key={`${option.detenteurId}|${option.siteId}`} value={`${option.detenteurId}|${option.siteId}`}>{option.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div> : <p className="text-xs text-neutral-500">Le lieu de paiement sera choisi automatiquement parmi les lieux acceptés.</p>}
+            {expectedB != null && <p className="text-sm text-neutral-600">Contrepartie estimée : <b>{formatThousands(expectedB)}</b> {getProductLabel(productB)}</p>}
+          </div>}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDetailOpen(false)}>Fermer</Button>
-            <Button color="default" onClick={() => selectedShopItem && handleAddToCart(selectedShopItem)}>
-              <AddShoppingCartIcon className="w-4 h-4" />
-              Ajouter au panier
+            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Annuler</Button>
+            <Button type="button" color="default" disabled={buying} onClick={handleBuy}>
+              {buying && <Loader size="sm" className="border-white border-t-transparent" />}
+              {buying ? 'Traitement…' : 'Valider l’échange'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -660,4 +303,5 @@ const Marketplace = () => {
     </div>
   );
 };
+
 export default Marketplace;

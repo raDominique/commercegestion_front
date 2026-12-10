@@ -13,7 +13,7 @@ import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import LocationOnIcon from '@mui/icons-material/LocationOn';
-import { createSite, getMySites, getSiteById, updateSite, deleteSite, createSitesBulk } from '../../services/site.service';
+import { getMySites, getSiteById, updateSite, deleteSite, createSitesBulk } from '../../services/site.service';
 import GoogleMapPicker from '../../components/ui/GoogleMapPicker.jsx';
 import { useIsMobile } from '../../components/ui/use-mobile.js';
 import { useAuth } from '../../context/AuthContext';

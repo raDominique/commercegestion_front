@@ -274,7 +274,6 @@ export const createVenteTransaction = async (params, token) => {
  * @param {Object} params - Paramètres du virement
  * @param {string} params.beneficiaryId - ID du bénéficiaire (Z)
  * @param {string} params.detentaireId - ID du détenteur (Y)
- * @param {string} params.id_transactions - ID de la transaction de dépôt approuvée
  * @param {string} params.productId - ID du produit
  * @param {string} params.siteId - ID du site de destination du dépôt (siteDestinationId._id)
  * @param {number} params.quantite - Quantité à transférer
@@ -283,10 +282,9 @@ export const createVenteTransaction = async (params, token) => {
  * @returns {Promise}
  */
 export const virementDroit = async (params, token) => {
-  return axiosInstance.post(
+  const response = await axiosInstance.post(
     '/api/v1/transactions/virement-droit',
     {
-      id_transactions: params.id_transactions,
       beneficiaryId: params.beneficiaryId,
       detentaireId: params.detentaireId,
       productId: params.productId,
@@ -296,12 +294,63 @@ export const virementDroit = async (params, token) => {
     },
     {
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         'Content-Type': 'application/json',
         accept: '*/*',
       },
     }
   );
+  return response.data;
+};
+
+/**
+ * Récupère les sources disponibles pour un virement de droit.
+ * GET /api/v1/transactions/virement-droit/sources
+ */
+export const getVirementDroitSources = async (params = {}, token) => {
+  const response = await axiosInstance.get('/api/v1/transactions/virement-droit/sources', {
+    params: {
+      page: params.page ?? 1,
+      limit: params.limit ?? 10,
+      ...(params.search ? { search: params.search } : {}),
+    },
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      Accept: 'application/json',
+    },
+  });
+  return response.data;
+};
+
+/** POST /api/v1/transactions/echange-prive */
+export const createPrivateExchange = async (payload, token) => {
+  const response = await axiosInstance.post('/api/v1/transactions/echange-prive', payload, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+  });
+  return response.data;
+};
+
+/** POST /api/v1/transactions/echange-prive/bulk */
+export const createPrivateExchangesBulk = async (items, token) => {
+  const normalized = Array.isArray(items) ? items.map((item) => ({
+    ...item,
+    quantiteA: Number(item.quantiteA),
+    rapportEchange: Number(item.rapportEchange),
+  })) : [];
+  if (normalized.length === 0) throw new Error('items est requis');
+  if (normalized.length > 100) throw new Error('Maximum 100 éléments par requête');
+  const response = await axiosInstance.post('/api/v1/transactions/echange-prive/bulk', { items: normalized }, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+  });
+  return response.data;
 };
 
 /**

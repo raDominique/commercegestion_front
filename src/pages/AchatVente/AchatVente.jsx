@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import usePageTitle from '../../utils/usePageTitle.jsx';
 import { Card } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
@@ -6,12 +6,12 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../../components/ui/select';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { toast } from 'sonner';
-import { createVenteTransaction, createVentesBulk } from '../../services/transaction.service';
-import { getAllUsersSelect, getUserByEmail, getUsers } from '../../services/user.service';
-import { getMySites } from '../../services/site.service';
+import { createPrivateExchange, createPrivateExchangesBulk } from '../../services/transaction.service';
+import { getUserByEmail, getUserById } from '../../services/user.service';
+import { getSitesByUser } from '../../services/site.service';
 import { getQuantiteVendableBySite } from '../../services/actifs.service';
+import { selectAllProduits } from '../../services/product.service';
 import { getAccessToken } from '../../services/token.service';
 import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
@@ -21,557 +21,486 @@ import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
 import { getQuantityStepString } from '../../utils/productPrecision.js';
 import { MemberIdLookupInput } from '../../components/commons/MemberIdLookupInput.jsx';
 
-const getUserDisplayName = (u) => u?.name || u?.userNickName || u?.userName || u?.email || '';
-const truncate = (text, max = 35) => !text || text.length <= max ? text : text.slice(0, max) + '…';
+const getId = (value) => {
+  if (!value) return '';
+  if (typeof value === 'string') return value;
+  return String(value._id || value.id || '');
+};
+
+const unwrapMember = (response) => response?.user || response?.data?.user || response?.data?.data || response?.data || response;
+const asArray = (response) => {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.data)) return response.data;
+  if (Array.isArray(response?.data?.data)) return response.data.data;
+  return [];
+};
+const memberName = (member) => [member?.userName, member?.userFirstname].filter(Boolean).join(' ')
+  || member?.userNickName || member?.name || member?.userEmail || member?.email || 'Membre';
+const siteName = (site) => site?.siteName || site?.name || site?.siteAddress || 'Dépôt';
+
+const productsForSite = (response) => asArray(response).map((asset) => {
+  const product = asset.productId || asset.produit || asset.product || {};
+  const id = getId(product) || (typeof asset.productId === 'string' ? asset.productId : '') || getId(asset);
+  return {
+    id,
+    product,
+    label: asset.productName || product.productName || product.name || 'Produit',
+    quantity: Number(asset.quantiteDisponible ?? asset.quantite ?? 0),
+    decimals: Number(product.decimales ?? asset.decimales ?? 6),
+  };
+}).filter((product) => product.id);
+
+const productsFromCatalog = (response) => asArray(response).map((product) => ({
+  id: getId(product),
+  product,
+  label: product.productName || product.name || product.codeCPC || 'Produit',
+  quantity: null,
+  decimals: Number(product.decimales ?? 6),
+})).filter((product) => product.id);
+
+const roundedQuantityB = (quantityA, ratio, decimals) => {
+  const precision = Number.isFinite(decimals) ? Math.min(Math.max(decimals, 0), 12) : 6;
+  const multiplier = 10 ** precision;
+  return Math.round((quantityA * ratio + Number.EPSILON) * multiplier) / multiplier;
+};
 
 const AchatVente = () => {
   usePageTitle('Achat / Vente');
   const { user, getProfile } = useAuth();
   const [saving, setSaving] = useState(false);
-  const [users, setUsers] = useState([]);
-  const [sites, setSites] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [loadingProducts, setLoadingProducts] = useState(false);
-  const [vendeur, setVendeur] = useState(null);
-  const [vendeurLoading, setVendeurLoading] = useState(true);
-  const [vendeurError, setVendeurError] = useState('');
-  const [contrepartieInput, setContrepartieInput] = useState('');
-  const [contrepartieId, setContrepartieId] = useState('');
-  const [contrepartieName, setContrepartieName] = useState('');
-  const [contrepartieSearchMode, setContrepartieSearchMode] = useState('id');
-  const [contrepartieLookupLoading, setContrepartieLookupLoading] = useState(false);
-  const [contrepartieError, setContrepartieError] = useState('');
-  const contrepartieSearchRef = useRef('');
-  const [siteOrigineId, setSiteOrigineId] = useState('');
-  const [productId, setProductId] = useState('');
-  const [quantite, setQuantite] = useState('');
-  const [rapportEchange, setRapportEchange] = useState('');
-  const [observations, setObservations] = useState('');
+  const [currentMember, setCurrentMember] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(true);
 
-  useEffect(() => {
-    getAllUsersSelect().then(res => setUsers(Array.isArray(res) ? res : []));
-    getMySites().then(res => {
-      const sitesData = res?.data || [];
-      setSites(Array.isArray(sitesData) ? sitesData : []);
-    });
-  }, []);
+  const [counterpartyInput, setCounterpartyInput] = useState('');
+  const [counterpartyMode, setCounterpartyMode] = useState('id');
+  const [counterparty, setCounterparty] = useState(null);
+  const [counterpartyNotFound, setCounterpartyNotFound] = useState(false);
+  const [counterpartyLookupLoading, setCounterpartyLookupLoading] = useState(false);
+  const counterpartyLookupKey = useRef('');
+
+  const [holderAChoice, setHolderAChoice] = useState('self');
+  const [holderBChoice, setHolderBChoice] = useState('counterparty');
+  const [sitesA, setSitesA] = useState([]);
+  const [sitesB, setSitesB] = useState([]);
+  const [loadingSitesA, setLoadingSitesA] = useState(false);
+  const [loadingSitesB, setLoadingSitesB] = useState(false);
+  const [siteAId, setSiteAId] = useState('');
+  const [siteBId, setSiteBId] = useState('');
+  const [productsA, setProductsA] = useState([]);
+  const [productsB, setProductsB] = useState([]);
+  const [catalogProducts, setCatalogProducts] = useState([]);
+  const [loadingProductsA, setLoadingProductsA] = useState(false);
+  const [loadingProductsB, setLoadingProductsB] = useState(true);
+  const [productAId, setProductAId] = useState('');
+  const [productBId, setProductBId] = useState('');
+  const [quantityA, setQuantityA] = useState('');
+  const [exchangeRatio, setExchangeRatio] = useState('');
+  const [observations, setObservations] = useState('');
+  const [draftItems, setDraftItems] = useState([]);
 
   useEffect(() => {
     let active = true;
-    const loadVendeur = async () => {
-      setVendeurLoading(true);
-      setVendeurError('');
+    const loadProfile = async () => {
+      setProfileLoading(true);
       try {
         const profile = await getProfile();
-        const id = profile?._id || profile?.id;
-        const email = profile?.userEmail || profile?.email;
-        const userId = profile?.userId || '';
-        if (!id || !email) throw new Error('Profil vendeur incomplet');
-        if (active) setVendeur({ id, email, userId });
+        if (active) setCurrentMember(unwrapMember(profile));
       } catch (error) {
-        console.error('Impossible de charger le profil vendeur:', error);
-        if (active) {
-          setVendeur(null);
-          setVendeurError('Les informations du vendeur connecté sont indisponibles. Veuillez réessayer plus tard.');
-        }
+        console.error('Impossible de charger le profil du membre connecté:', error);
+        if (active && user) setCurrentMember(user);
       } finally {
-        if (active) setVendeurLoading(false);
+        if (active) setProfileLoading(false);
       }
     };
-
-    if (user) loadVendeur();
+    if (user) loadProfile();
     else {
-      setVendeur(null);
-      setVendeurLoading(false);
+      setCurrentMember(null);
+      setProfileLoading(false);
     }
     return () => { active = false; };
   }, [getProfile, user]);
 
+  const holderA = holderAChoice === 'self' ? currentMember : counterparty;
+  const holderB = holderBChoice === 'self' ? currentMember : counterparty;
+  const holderAId = getId(holderA);
+  const holderBId = getId(holderB);
+
   useEffect(() => {
-    if (siteOrigineId) {
-      setLoadingProducts(true);
-      getQuantiteVendableBySite(siteOrigineId).then(res => {
-        const items = Array.isArray(res) ? res : (res?.data && Array.isArray(res.data) ? res.data : []);
-        setProducts(items);
-        setProductId('');
-        setQuantite('');
-        setRapportEchange('');
-      }).finally(() => setLoadingProducts(false));
-    } else {
-      setProducts([]);
-    }
-  }, [siteOrigineId]);
+    let active = true;
+    setSiteAId('');
+    setSitesA([]);
+    setProductsA([]);
+    setProductAId('');
+    setQuantityA('');
+    if (!holderAId) return undefined;
+    setLoadingSitesA(true);
+    getSitesByUser(holderAId).then((response) => {
+      if (active) setSitesA(asArray(response));
+    }).catch((error) => {
+      console.error('Impossible de charger les sites du détenteur du produit A:', error);
+      if (active) toast.error('Impossible de charger les dépôts du vendeur');
+    }).finally(() => { if (active) setLoadingSitesA(false); });
+    return () => { active = false; };
+  }, [holderAId]);
 
-  /* Legacy seller lookup UI retained below for reference while this form uses the authenticated seller.
-  const resetForm = () => {
-    setVendeurInput('');
-    setVendeurId('');
-    setVendeurName('');
-    setVendeurNotFound(false);
-    setResolvedVendeur(null);
-    vendeurSearchRef.current = '';
-    setContrepartieInput('');
-    setContrepartieId('');
-    setSiteOrigineId('');
-    setProductId('');
-    setQuantite('');
-    setRapportEchange('');
-    setObservations('');
-    setProducts([]);
+  useEffect(() => {
+    let active = true;
+    setLoadingProductsB(true);
+    selectAllProduits({ limit: 500 }).then((response) => {
+      if (active) setCatalogProducts(productsFromCatalog(response));
+    }).catch((error) => {
+      console.error('Impossible de charger le catalogue des produits:', error);
+      if (active) toast.error('Impossible de charger le catalogue des produits');
+    }).finally(() => {
+      if (active) setLoadingProductsB(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setSiteBId('');
+    setSitesB([]);
+    setProductsB(catalogProducts);
+    setProductBId('');
+    if (!holderBId) return undefined;
+    setLoadingSitesB(true);
+    getSitesByUser(holderBId).then((response) => {
+      if (active) setSitesB(asArray(response));
+    }).catch((error) => {
+      console.error('Impossible de charger les sites du détenteur du produit B:', error);
+      if (active) toast.error('Impossible de charger les dépôts de l’acheteur');
+    }).finally(() => { if (active) setLoadingSitesB(false); });
+    return () => { active = false; };
+  }, [holderBId, catalogProducts]);
+
+  useEffect(() => {
+    let active = true;
+    setProductsA([]);
+    setProductAId('');
+    setQuantityA('');
+    if (!siteAId) return undefined;
+    setLoadingProductsA(true);
+    getQuantiteVendableBySite(siteAId).then((response) => {
+      if (active) setProductsA(productsForSite(response));
+    }).catch((error) => {
+      console.error('Impossible de charger les produits du vendeur:', error);
+      if (active) toast.error('Impossible de charger les produits du dépôt du vendeur');
+    }).finally(() => { if (active) setLoadingProductsA(false); });
+    return () => { active = false; };
+  }, [siteAId]);
+
+  const selectedProductA = useMemo(() => productsA.find((product) => product.id === productAId), [productsA, productAId]);
+  const selectedProductB = useMemo(() => productsB.find((product) => product.id === productBId), [productsB, productBId]);
+  const quantityB = quantityA && exchangeRatio && Number.isFinite(Number(quantityA) * Number(exchangeRatio))
+    ? roundedQuantityB(Number(quantityA), Number(exchangeRatio), selectedProductB?.decimals ?? 6)
+    : null;
+
+  const applyCounterparty = (member) => {
+    const normalizedMember = unwrapMember(member);
+    const memberId = getId(normalizedMember);
+    if (!normalizedMember || !memberId) {
+      setCounterparty(null);
+      setCounterpartyNotFound(true);
+      return;
+    }
+    if (memberId === getId(currentMember)) {
+      setCounterparty(null);
+      setCounterpartyNotFound(false);
+      toast.error('La contrepartie doit être différente du membre connecté.');
+      return;
+    }
+    setCounterparty(normalizedMember);
+    setCounterpartyNotFound(false);
+    setHolderBChoice('counterparty');
   };
 
-  const resolveVendeurByCode = async (code) => {
-    setVendeurLookupLoading(true);
+  const lookupCounterparty = async (value, mode) => {
+    const raw = String(value || '').trim();
+    const key = mode === 'email' ? raw.toLowerCase() : raw.toUpperCase();
+    if (!key) return;
+    counterpartyLookupKey.current = key;
+    setCounterpartyLookupLoading(true);
+    setCounterparty(null);
+    setCounterpartyNotFound(false);
     try {
-      const res = await getUsers({ search: code, limit: 10 });
-      const members = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      const member = members.find((item) => item && item.userId === code) || members[0] || null;
-      if (vendeurSearchRef.current !== code) return;
-      if (!member || !member.userId) {
-        setVendeurId('');
-        setResolvedVendeur(null);
-        setVendeurName('');
-        setVendeurNotFound(true);
-        return;
-      }
-      setVendeurId(member._id || member.id || '');
-      setResolvedVendeur(member);
-      setVendeurName(getUserDisplayName(member));
-    } catch (err) {
-      console.error('Erreur lors de la recherche du vendeur:', err);
-      if (vendeurSearchRef.current === code) {
-        setVendeurId('');
-        setResolvedVendeur(null);
-        setVendeurName('');
-        setVendeurNotFound(true);
+      const result = mode === 'email' ? await getUserByEmail(key) : await getUserById(key);
+      if (counterpartyLookupKey.current !== key) return;
+      applyCounterparty(result);
+    } catch (error) {
+      console.error('Erreur lors de la validation de la contrepartie:', error);
+      if (counterpartyLookupKey.current === key) {
+        setCounterparty(null);
+        setCounterpartyNotFound(true);
       }
     } finally {
-      setVendeurLookupLoading(false);
+      if (counterpartyLookupKey.current === key) setCounterpartyLookupLoading(false);
     }
   };
 
-  const resolveVendeurByEmail = async (email) => {
-    setVendeurLookupLoading(true);
+  const clearCounterparty = () => {
+    counterpartyLookupKey.current = '';
+    setCounterparty(null);
+    setCounterpartyNotFound(false);
+    setCounterpartyInput('');
+    setSitesB([]);
+    setSiteBId('');
+    setProductsB([]);
+    setProductBId('');
+  };
+
+  const changeCounterpartyMode = (mode) => {
+    setCounterpartyMode(mode);
+    clearCounterparty();
+  };
+
+  const changeCounterpartyInput = (event) => {
+    const value = counterpartyMode === 'id' ? event.target.value.toUpperCase() : event.target.value;
+    counterpartyLookupKey.current = '';
+    setCounterpartyInput(value);
+    setCounterparty(null);
+    setCounterpartyNotFound(false);
+    setSiteBId('');
+    setProductsB([]);
+    setProductBId('');
+  };
+
+  const buildCurrentItem = () => {
+    const contrepartieUserId = getId(counterparty);
+    const detentaireAId = holderAId;
+    const detentaireBId = holderBId;
+    const quantiteA = Number(quantityA);
+    const rapportEchange = Number(exchangeRatio);
+    if (!contrepartieUserId || !detentaireAId || !detentaireBId || !siteAId || !siteBId || !productAId || !productBId) {
+      throw new Error('Complétez les détenteurs, dépôts et produits des deux côtés de l’échange.');
+    }
+    if (productAId === productBId) throw new Error('Les produits cédés et reçus doivent être différents.');
+    if (!Number.isFinite(quantiteA) || quantiteA <= 0) throw new Error('La quantité cédée doit être supérieure à 0.');
+    if (selectedProductA?.quantity != null && quantiteA > selectedProductA.quantity) throw new Error('La quantité cédée dépasse le disponible du vendeur.');
+    if (!Number.isFinite(rapportEchange) || rapportEchange <= 0) throw new Error('Le rapport d’échange doit être supérieur à 0.');
+
+    const payload = {
+      contrepartieUserId,
+      detentaireAId,
+      depotAId: siteAId,
+      productAId,
+      quantiteA,
+      detentaireBId,
+      depotBId: siteBId,
+      productBId,
+      rapportEchange,
+      ...(observations.trim() ? { observations: observations.trim() } : {}),
+    };
+    return {
+      payload,
+      label: `${memberName(holderA)} · ${siteName(sitesA.find((site) => getId(site) === siteAId))} : ${selectedProductA?.label} (${formatThousands(quantiteA)}) → ${memberName(holderB)} · ${siteName(sitesB.find((site) => getId(site) === siteBId))} : ${selectedProductB?.label} (${formatThousands(quantityB)})`,
+    };
+  };
+
+  const handleAddLine = () => {
     try {
-      const member = await getUserByEmail(email);
-      if (vendeurSearchRef.current !== email) return;
-      if (!member?.userId) {
-        setVendeurId('');
-        setResolvedVendeur(null);
-        setVendeurName('');
-        setVendeurNotFound(true);
-        return;
-      }
-      setVendeurId(member._id || member.id || '');
-      setResolvedVendeur(member);
-      setVendeurName(getUserDisplayName(member));
-    } catch (err) {
-      console.error('Erreur lors de la recherche du vendeur par e-mail:', err);
-      if (vendeurSearchRef.current === email) {
-        setVendeurId('');
-        setResolvedVendeur(null);
-        setVendeurName('');
-        setVendeurNotFound(true);
-      }
-    } finally {
-      setVendeurLookupLoading(false);
+      const item = buildCurrentItem();
+      setDraftItems((current) => [...current, item]);
+      setProductAId('');
+      setProductBId('');
+      setQuantityA('');
+      setExchangeRatio('');
+      setObservations('');
+      toast.success('Ligne ajoutée à l’échange.');
+    } catch (error) {
+      toast.error(error.message);
     }
-  };
-
-  const handleVendeurEmailSearch = (email) => {
-    const search = email.trim().toLowerCase();
-    vendeurSearchRef.current = search;
-    setVendeurNotFound(false);
-    setVendeurId('');
-    setVendeurName('');
-    setResolvedVendeur(null);
-    resolveVendeurByEmail(search);
-  };
-
-  const handleVendeurCodeChange = (event) => {
-    const rawValue = event.target.value;
-    const value = rawValue.includes('@') ? rawValue : rawValue.toUpperCase();
-    const code = value.trim();
-    vendeurSearchRef.current = code.includes('@') ? code.toLowerCase() : code;
-    setVendeurInput(value);
-    setVendeurId('');
-    setVendeurName('');
-    setResolvedVendeur(null);
-    setVendeurNotFound(false);
-  };
-
-  const handleVendeurIdSearch = (value) => {
-    const code = String(value || '').trim().toUpperCase();
-    if (code.length !== 8) return;
-    vendeurSearchRef.current = code;
-    setVendeurInput(code);
-    setVendeurId('');
-    setVendeurName('');
-    setResolvedVendeur(null);
-    setVendeurNotFound(false);
-    const member = users.find((item) => item?.userId === code);
-    if (member) {
-      setVendeurId(member._id || member.id || '');
-      setResolvedVendeur(member);
-      setVendeurName(getUserDisplayName(member));
-      return;
-    }
-    resolveVendeurByCode(code);
-  };
-
-  const vendeurField = (
-    <div className="space-y-2">
-      <div className="space-y-2">
-        <MemberIdLookupInput
-          placeholder="ID du vendeur (8 caractères) ou e-mail"
-          value={vendeurInput}
-          emailLookupLoading={vendeurLookupLoading}
-          searchMode={vendeurSearchMode}
-          onSearchModeChange={setVendeurSearchMode}
-          onSearch={(value, mode) => {
-            if (mode === 'email') {
-              handleVendeurEmailSearch(value);
-              return;
-            }
-            handleVendeurIdSearch(value);
-          }}
-          onChange={handleVendeurCodeChange}
-          className={`bg-white ${vendeurNotFound ? 'border-red-400' : ''}`}
-        />
-        <div className="relative">
-          <Input
-            placeholder={vendeurNotFound ? 'Membre non trouvé' : 'Nom du vendeur'}
-            value={vendeurName}
-            readOnly
-            disabled={vendeurLookupLoading}
-            className={`bg-neutral-100 text-neutral-700 pr-9 ${vendeurNotFound ? 'border-red-400 text-red-600' : 'border-neutral-300'}`}
-          />
-          {vendeurLookupLoading && (
-            <Loader size="sm" className="absolute right-2.5 top-1/2 -translate-y-1/2 border-neutral-400 border-t-transparent shrink-0" />
-          )}
-        </div>
-      </div>
-      <div className="flex items-center justify-between text-xs">
-        {vendeurLookupLoading ? (
-          <span className="text-neutral-400" />
-        ) : resolvedVendeur ? (
-          <span className="text-emerald-600">Membre valide</span>
-        ) : vendeurNotFound ? (
-          <span className="text-red-600">Membre invalide</span>
-        ) : (vendeurInput && !vendeurInput.includes('@') && vendeurInput.length !== 8) ? (
-          <span className="text-amber-600">L'ID doit contenir exactement 8 caractères</span>
-        ) : (
-          <span className="text-neutral-500" />
-        )}
-        <span className="text-neutral-400">{vendeurInput.includes('@') ? '' : `${vendeurInput.length}/8`}</span>
-      </div>
-      {vendeurNotFound && (
-        <p className="text-xs text-red-600">Aucun membre trouvé avec cet ID ou cette adresse e-mail.</p>
-      )}
-    </div>
-  );
-
-  */
-  const vendeurId = vendeur?.id || '';
-  const vendeurIdentifiers = new Set(
-    [vendeur?.id, vendeur?.userId, vendeur?.email]
-      .filter(Boolean)
-      .map((identifier) => String(identifier).toLowerCase())
-  );
-
-  const applyContrepartie = (member) => {
-    if (!member) {
-      setContrepartieId('');
-      setContrepartieName('');
-      setContrepartieError('Aucun membre trouvé avec cet ID ou cette adresse e-mail.');
-      return;
-    }
-
-    const identifiers = [member?._id, member?.id, member?.userId, member?.userEmail, member?.email]
-      .filter(Boolean)
-      .map((identifier) => String(identifier).toLowerCase());
-
-    if (identifiers.some((identifier) => vendeurIdentifiers.has(identifier))) {
-      setContrepartieId('');
-      setContrepartieName('');
-      setContrepartieError('Le vendeur connecté ne peut pas être la contrepartie.');
-      return;
-    }
-
-    setContrepartieId(member._id || member.id || member.userId || '');
-    setContrepartieName(getUserDisplayName(member));
-    setContrepartieError('');
-  };
-
-  const resolveContrepartieByCode = async (code) => {
-    setContrepartieLookupLoading(true);
-    try {
-      const res = await getUsers({ search: code, limit: 10 });
-      const members = Array.isArray(res)
-        ? res
-        : (Array.isArray(res?.data) ? res.data : (Array.isArray(res?.data?.data) ? res.data.data : []));
-      const member = members.find((item) => item && String(item.userId || '').toUpperCase() === code) || members[0] || null;
-      if (contrepartieSearchRef.current !== code) return;
-      applyContrepartie(member);
-    } catch (err) {
-      console.error('Erreur lors de la recherche de la contrepartie:', err);
-      if (contrepartieSearchRef.current === code) applyContrepartie(null);
-    } finally {
-      setContrepartieLookupLoading(false);
-    }
-  };
-
-  const resolveContrepartieByEmail = async (email) => {
-    setContrepartieLookupLoading(true);
-    try {
-      const member = await getUserByEmail(email);
-      if (contrepartieSearchRef.current !== email) return;
-      applyContrepartie(member);
-    } catch (err) {
-      console.error('Erreur lors de la recherche de la contrepartie par e-mail:', err);
-      if (contrepartieSearchRef.current === email) applyContrepartie(null);
-    } finally {
-      setContrepartieLookupLoading(false);
-    }
-  };
-
-  const handleContrepartieModeChange = (mode) => {
-    setContrepartieSearchMode(mode);
-    setContrepartieInput('');
-    setContrepartieId('');
-    setContrepartieName('');
-    setContrepartieError('');
-    contrepartieSearchRef.current = '';
-  };
-
-  const handleContrepartieChange = (event) => {
-    const rawValue = event.target.value;
-    setContrepartieInput(contrepartieSearchMode === 'id' ? rawValue.toUpperCase() : rawValue);
-    setContrepartieId('');
-    setContrepartieName('');
-    setContrepartieError('');
-    contrepartieSearchRef.current = '';
-  };
-
-  const handleContrepartieSearch = (value, mode) => {
-    if (mode === 'email') {
-      const email = String(value || '').trim().toLowerCase();
-      contrepartieSearchRef.current = email;
-      setContrepartieInput(email);
-      setContrepartieId('');
-      setContrepartieName('');
-      setContrepartieError('');
-      resolveContrepartieByEmail(email);
-      return;
-    }
-
-    const code = String(value || '').trim().toUpperCase();
-    if (code.length !== 8) return;
-    contrepartieSearchRef.current = code;
-    setContrepartieInput(code);
-    setContrepartieId('');
-    setContrepartieName('');
-    setContrepartieError('');
-
-    const member = users.find((item) => String(item?.userId || '').toUpperCase() === code);
-    if (member) {
-      applyContrepartie(member);
-      return;
-    }
-    resolveContrepartieByCode(code);
   };
 
   const resetForm = () => {
-    setContrepartieInput('');
-    setContrepartieId('');
-    setContrepartieName('');
-    setContrepartieSearchMode('id');
-    setContrepartieError('');
-    contrepartieSearchRef.current = '';
-    setSiteOrigineId('');
-    setProductId('');
-    setQuantite('');
-    setRapportEchange('');
+    clearCounterparty();
+    setCounterpartyMode('id');
+    setHolderAChoice('self');
+    setHolderBChoice('counterparty');
+    setSiteAId('');
+    setSiteBId('');
+    setProductAId('');
+    setProductBId('');
+    setQuantityA('');
+    setExchangeRatio('');
     setObservations('');
-    setProducts([]);
+    setDraftItems([]);
   };
 
-  const ready = {
-    vendeur: !!vendeurId,
-    contrepartie: !!contrepartieId,
-    siteOrigine: !!siteOrigineId,
-    product: !!productId,
-  };
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    let items = [...draftItems];
+    const currentFieldsStarted = Boolean(siteAId || siteBId || productAId || quantityA || exchangeRatio);
+    if (items.length === 0 || currentFieldsStarted) {
+      try {
+        items = [...items, buildCurrentItem()];
+      } catch (error) {
+        toast.error(error.message);
+        return;
+      }
+    }
+    if (items.length === 0) {
+      toast.error('Ajoutez au moins une ligne à l’échange.');
+      return;
+    }
+    const token = getAccessToken();
+    if (!token) {
+      toast.error('Authentification requise');
+      return;
+    }
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const missing = [];
-    if (!vendeurId) missing.push('Vendeur');
-    if (!contrepartieId) missing.push('Contrepartie');
-    if (!siteOrigineId) missing.push('Site d\'origine');
-    if (!productId) missing.push('Produit');
-    if (!quantite) missing.push('Quantité');
-    if (!rapportEchange) missing.push('Rapport d\'échange');
-    if (missing.length > 0) { toast.error(`Champs obligatoires : ${missing.join(', ')}`); return; }
-    if (!Number.isFinite(Number(quantite)) || Number(quantite) <= 0) { toast.error('Veuillez saisir une quantité supérieure à 0'); return; }
-    const rawProductId = selectedProduct?.productId ?? selectedProduct?._id;
-    const actualProductId = typeof rawProductId === 'string' ? rawProductId : (rawProductId?._id || rawProductId?.id);
-    if (!actualProductId && productId) { toast.error('Erreur de sélection du produit'); return; }
-    setSaving(true);
     try {
-      const token = getAccessToken();
-      if (!token) { toast.error('Authentification requise'); return; }
-      const result = await createVentesBulk([{
-        vendeurId,
-        productId: actualProductId,
-        siteOrigineId,
-        siteDestinationId: siteOrigineId,
-        quantite: Number(quantite),
-        contrepartieId,
-        rapportEchange: Number(rapportEchange),
-        observations,
-      }], token);
-      toast.success(response?.data?.message || 'Échange envoyé et en attente d’approbation.');
+      setSaving(true);
+      const payloads = items.map((item) => item.payload);
+      const result = payloads.length === 1
+        ? await createPrivateExchange(payloads[0], token)
+        : await createPrivateExchangesBulk(payloads, token);
+      if (result?.status === 'partial_success') {
+        toast.warning(result.message || 'Certains échanges n’ont pas pu être créés.');
+        (Array.isArray(result.errors) ? result.errors : []).slice(0, 3).forEach((error) => toast.error(error.reason || 'Échec de la ligne'));
+        return;
+      }
+      if (result?.status && result.status !== 'success') {
+        toast.error(result.message || 'L’échange privé n’a pas pu être créé.');
+        return;
+      }
+      toast.success(result?.message || `${items.length} échange(s) envoyé(s) et en attente de validation.`);
       resetForm();
-    } catch (err) {
-      toast.error(getTransactionErrorMessage(err, "Erreur lors de l'échange"));
+    } catch (error) {
+      console.error('Erreur lors de la création de l’échange privé:', error);
+      toast.error(getTransactionErrorMessage(error, 'Erreur lors de la création de l’échange privé'));
     } finally {
       setSaving(false);
     }
   };
 
-  const selectedProduct = products[Number(productId)] || null;
-  const displayProductName = selectedProduct ? truncate(selectedProduct.productName || selectedProduct.name) : null;
-  const maxQty = selectedProduct?.quantite ?? null;
+  const memberOptions = [
+    { value: 'self', label: currentMember ? `Moi — ${memberName(currentMember)}` : 'Moi' },
+    { value: 'counterparty', label: counterparty ? memberName(counterparty) : 'Contrepartie' },
+  ];
+
+  if (user && user.userValidated === false) return <div className="mx-auto px-4 md:px-6"><UserNotValidatedBanner /></div>;
 
   return (
-    <div className="px-4 md:px-6 mx-auto">
-      {user && user.userValidated === false ? (
-        <UserNotValidatedBanner />
-      ) : (
-        <>
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div>
-              <h1 className="text-2xl text-neutral-900 mb-2">Achat / Vente</h1>
-              <p className="text-sm text-neutral-600">Achat et vente de produits entre membres</p>
-            </div>
+    <div className="mx-auto px-4 md:px-6">
+      <div className="mb-4">
+        <h1 className="mb-2 text-2xl text-neutral-900">Achat / Vente</h1>
+        <p className="text-sm text-neutral-600">Échange privé de produits entre deux membres.</p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Card className="border-neutral-200 bg-white p-4 space-y-3">
+          <div>
+            <h2 className="text-lg font-semibold text-neutral-900">Contrepartie</h2>
+            <p className="mt-1 text-sm text-neutral-600">Saisissez son e-mail ou son ID, puis validez le membre.</p>
           </div>
-          <Tabs value="exchange">
-            <TabsList>
-              <TabsTrigger value="exchange">Échange produit</TabsTrigger>
-            </TabsList>
-            <TabsContent value="exchange">
-              <Card className="border-neutral-200 bg-white">
-                <div className="px-4 pt-4">
-                  <h2 className="text-lg font-semibold text-neutral-900">Échange produit</h2>
-                  <p className="text-sm text-neutral-600">Échangez un produit avec un autre membre.</p>
-                </div>
-                <form onSubmit={handleSubmit} className="space-y-4 p-4">
-                  <div className="space-y-2">
-                    <Label required>1. Vendeur</Label>
-                    <Input
-                      value={vendeurLoading ? 'Chargement…' : vendeur?.email || ''}
-                      placeholder="E-mail du vendeur connecté"
-                      readOnly
-                      disabled
-                      className="border-neutral-300 bg-neutral-100 text-neutral-700"
-                    />
-                    {vendeurError ? (
-                      <p className="text-xs text-red-600">{vendeurError}</p>
-                    ) : (
-                      <p className="text-xs text-neutral-500">Le vendeur est automatiquement le membre connecté.</p>
-                    )}
-                  </div>
+          <MemberIdLookupInput
+            value={counterpartyInput}
+            searchMode={counterpartyMode}
+            onSearchModeChange={changeCounterpartyMode}
+            emailLookupLoading={counterpartyLookupLoading}
+            onSearch={lookupCounterparty}
+            onChange={changeCounterpartyInput}
+            placeholder="ID membre ou adresse e-mail"
+            className={counterpartyNotFound ? 'border-red-400' : ''}
+            searchLabel="Valider comme membre"
+          />
+          {profileLoading ? <p className="text-xs text-neutral-500">Chargement de votre profil…</p> : null}
+          {counterpartyLookupLoading ? <p className="text-xs text-neutral-500">Validation en cours…</p> : counterparty ? (
+            <p className="text-xs text-emerald-600">Membre valide : {memberName(counterparty)}</p>
+          ) : counterpartyNotFound ? <p className="text-xs text-red-600">Membre introuvable. Vérifiez l’ID ou l’adresse e-mail.</p> : null}
+        </Card>
 
-                  {ready.vendeur && (
-                    <div className="space-y-2">
-                      <Label required>2. Contrepartie (acheteur)</Label>
-                      <MemberIdLookupInput
-                        value={contrepartieInput}
-                        onChange={handleContrepartieChange}
-                        onSearch={handleContrepartieSearch}
-                        searchMode={contrepartieSearchMode}
-                        onSearchModeChange={handleContrepartieModeChange}
-                        emailLookupLoading={contrepartieLookupLoading}
-                        placeholder="ID membre (8 caractères) ou e-mail"
-                        className={`bg-white ${contrepartieError ? 'border-red-400' : ''}`}
-                      />
-                      {contrepartieError ? (
-                        <p className="text-xs text-red-600">{contrepartieError}</p>
-                      ) : contrepartieName ? (
-                        <p className="text-xs text-emerald-600">Membre valide : {contrepartieName}</p>
-                      ) : (
-                        <p className="text-xs text-neutral-500">Recherchez l'acheteur par son ID membre ou son adresse e-mail.</p>
-                      )}
-                    </div>
-                  )}
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <Card className="border-neutral-200 bg-white p-4 space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-neutral-900">Je cède</h2>
+              <p className="mt-1 text-sm text-neutral-600">Choisissez le détenteur, son dépôt et le produit cédé.</p>
+            </div>
+            <div className="grid gap-2">
+              <Label required>Détenteur du produit cédé</Label>
+              <Select value={holderAChoice} onValueChange={setHolderAChoice}>
+                <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent>{memberOptions.map((option) => <SelectItem key={option.value} value={option.value} disabled={option.value === 'counterparty' && !counterparty}>{option.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label required>Site du détenteur</Label>
+              <Select value={siteAId} onValueChange={setSiteAId} disabled={!holderAId || loadingSitesA}>
+                <SelectTrigger className="bg-white"><SelectValue placeholder={loadingSitesA ? 'Chargement…' : 'Sélectionner le site du vendeur'} /></SelectTrigger>
+                <SelectContent>{sitesA.map((site) => <SelectItem key={getId(site)} value={getId(site)}>{siteName(site)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label required>Produit cédé</Label>
+              <Select value={productAId} onValueChange={setProductAId} disabled={!siteAId || loadingProductsA}>
+                <SelectTrigger className="bg-white"><SelectValue placeholder={loadingProductsA ? 'Chargement…' : 'Sélectionner le produit A'} /></SelectTrigger>
+                <SelectContent>{productsA.map((product) => <SelectItem key={product.id} value={product.id}>{product.label} · Disponible : {formatThousands(product.quantity)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="quantityA" required>Quantité de produit A</Label>
+              <Input id="quantityA" type="number" min="0" max={selectedProductA?.quantity ?? undefined} step={getQuantityStepString(selectedProductA?.product)} value={quantityA} onChange={(event) => setQuantityA(event.target.value)} className="bg-white" />
+              {selectedProductA && <p className="text-xs text-neutral-500">Disponible : {formatThousands(selectedProductA.quantity)}</p>}
+            </div>
+          </Card>
 
-                  {ready.contrepartie && (
-                    <div className="space-y-2">
-                      <Label required>3. Site d'origine</Label>
-                      <Select value={siteOrigineId} onValueChange={setSiteOrigineId}>
-                        <SelectTrigger className="bg-white"><SelectValue placeholder="Sélectionner un site" /></SelectTrigger>
-                        <SelectContent>
-                          {sites.map(s => (
-                            <SelectItem key={s._id || s.id} value={s._id || s.id}>{s.siteName || s.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
+          <Card className="border-neutral-200 bg-white p-4 space-y-4">
+            <div>
+              <h2 className="text-lg font-semibold text-neutral-900">Je reçois</h2>
+              <p className="mt-1 text-sm text-neutral-600">Choisissez le détenteur, son dépôt et le produit de contrepartie.</p>
+            </div>
+            <div className="grid gap-2">
+              <Label required>Détenteur du produit reçu</Label>
+              <Select value={holderBChoice} onValueChange={setHolderBChoice} disabled={!counterparty}>
+                <SelectTrigger className="bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent>{memberOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label required>Site du détenteur</Label>
+              <Select value={siteBId} onValueChange={setSiteBId} disabled={!holderBId || loadingSitesB}>
+                <SelectTrigger className="bg-white"><SelectValue placeholder={loadingSitesB ? 'Chargement…' : 'Sélectionner le site de l’acheteur'} /></SelectTrigger>
+                <SelectContent>{sitesB.map((site) => <SelectItem key={getId(site)} value={getId(site)}>{siteName(site)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label required>Produit de contrepartie</Label>
+              <Select value={productBId} onValueChange={setProductBId} disabled={!siteBId || loadingProductsB}>
+                <SelectTrigger className="bg-white"><SelectValue placeholder={loadingProductsB ? 'Chargement…' : 'Sélectionner le produit B'} /></SelectTrigger>
+                <SelectContent>{productsB.map((product) => <SelectItem key={product.id} value={product.id}>{product.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="exchangeRatio" required>Rapport d’échange (quantité de B pour 1 unité de A)</Label>
+              <Input id="exchangeRatio" type="number" min="0" step="0.0001" value={exchangeRatio} onChange={(event) => setExchangeRatio(event.target.value)} className="bg-white" />
+              {quantityB != null && selectedProductB && <p className="text-sm text-neutral-600">Quantité reçue estimée : <b>{formatThousands(quantityB)}</b> {selectedProductB.label}</p>}
+            </div>
+          </Card>
+        </div>
 
-                  {ready.siteOrigine && (
-                    <div className="space-y-2">
-                      <Label required>4. Produit</Label>
-                      <Select value={productId} onValueChange={setProductId} disabled={loadingProducts}>
-                        <SelectTrigger className="bg-white">
-                          <SelectValue placeholder={loadingProducts ? "Chargement..." : "Sélectionner un produit"}>{displayProductName}</SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {products.map((p, i) => (
-                            <SelectItem key={i} value={String(i)}>{p.productName || p.name} (Stock: {formatThousands(p.quantite ?? 0)})</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-
-                  {ready.product && (
-                    <>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <Label required>5. Quantité{maxQty != null ? ` (Stock: ${formatThousands(maxQty)})` : ''}</Label>
-                          <Input type="number" min="0" step={getQuantityStepString(selectedProduct)} max={maxQty ?? undefined} value={quantite} onChange={e => {
-                            const val = e.target.value;
-                            if (val === '' || Number(val) <= (maxQty ?? Infinity)) setQuantite(val);
-                          }} className="bg-white" />
-                        </div>
-                        <div className="space-y-2">
-                          <Label required>Rapport d'échange</Label>
-                          <Input type="number" min="0" value={rapportEchange} onChange={e => setRapportEchange(e.target.value)} className="bg-white" />
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <Label>6. Observations</Label>
-                        <Textarea value={observations} onChange={e => setObservations(e.target.value)} placeholder="Observations facultatives" rows={3} />
-                      </div>
-
-                      <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
-                        <Button variant="outline" type="button" onClick={resetForm} className="w-full sm:w-auto">Annuler</Button>
-                        <Button variant="default" status={saving ? 'loading' : 'active'} color="default" type="submit" disabled={saving} className="w-full sm:w-auto">
-                          {saving && <Loader size="sm" className="border-white border-t-transparent shrink-0" />}
-                          {saving ? 'Traitement...' : 'Effectuer la vente'}
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </form>
-              </Card>
-            </TabsContent>
-          </Tabs>
-        </>
-      )}
+        <Card className="border-neutral-200 bg-white p-4 space-y-4">
+          <div className="grid gap-2">
+            <Label htmlFor="observations">Observations</Label>
+            <Textarea id="observations" value={observations} onChange={(event) => setObservations(event.target.value)} placeholder="Observations facultatives" rows={3} />
+          </div>
+          {draftItems.length > 0 && <div className="space-y-2">
+            <div className="text-sm font-medium">Lignes ajoutées ({draftItems.length})</div>
+            {draftItems.map((item, index) => <div key={`${index}-${item.payload.productAId}`} className="flex items-start justify-between gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3 text-sm">
+              <span>{item.label}</span>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setDraftItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Supprimer la ligne ${index + 1}`}>Retirer</Button>
+            </div>)}
+          </div>}
+          <div className="flex flex-col-reverse justify-end gap-2 sm:flex-row">
+            <Button type="button" variant="outline" onClick={handleAddLine} disabled={saving || !counterparty}>Ajouter une ligne</Button>
+            <Button type="button" variant="outline" onClick={resetForm} disabled={saving}>Annuler</Button>
+            <Button type="submit" color="default" disabled={saving || !counterparty}>
+              {saving && <Loader size="sm" className="border-white border-t-transparent" />}
+              {saving ? 'Envoi…' : 'Effectuer l’échange'}
+            </Button>
+          </div>
+        </Card>
+      </form>
     </div>
   );
 };

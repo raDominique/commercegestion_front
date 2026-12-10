@@ -48,7 +48,7 @@ export default function ActifsTable({ loading, actifs, isDesktop, onShowDetail, 
               {actifs.some(item => item.quantiteDetenue != null) ? (
                 <>
                   <TableHead className="text-xs text-neutral-600 text-right">Quantité détenue</TableHead>
-                  <TableHead className="text-xs text-neutral-600 text-right">Quantité virable</TableHead>
+                  <TableHead className="text-xs text-neutral-600 text-right">Solde Actif − Passif</TableHead>
                 </>
               ) : (
                 <TableHead className="text-xs text-neutral-600 text-right">Qté</TableHead>
@@ -76,7 +76,7 @@ export default function ActifsTable({ loading, actifs, isDesktop, onShowDetail, 
                   {item.quantiteDetenue != null ? (
                     <>
                       <TableCell className="text-sm text-right">{formatThousands(item.quantiteDetenue)}</TableCell>
-                      <TableCell className="text-sm text-right">{formatThousands(item.quantiteMaxTransferable)}</TableCell>
+                      <TableCell className={`text-sm text-right ${Number(item.soldeActifPassif) < 0 ? 'text-red-600' : ''}`}>{formatThousands(item.soldeActifPassif)}</TableCell>
                     </>
                   ) : (
                     <TableCell className="text-sm text-right">{formatThousands(item.quantite)}</TableCell>
@@ -163,8 +163,8 @@ export default function ActifsTable({ loading, actifs, isDesktop, onShowDetail, 
               <div className="flex shrink-0 flex-col items-end gap-2">
                 {item.quantiteDetenue != null ? (
                   <>
-                    <div className="text-sm font-medium text-neutral-900">Détenu: {formatThousands(item.quantiteDetenue)}</div>
-                    <div className="text-sm font-medium text-neutral-900">Virable: {formatThousands(item.quantiteMaxTransferable)}</div>
+                    <div className="text-sm font-medium text-neutral-900">Quantité détenue : {formatThousands(item.quantiteDetenue)}</div>
+                    <div className={`text-sm font-medium ${Number(item.soldeActifPassif) < 0 ? 'text-red-600' : 'text-neutral-900'}`}>Solde Actif − Passif : {formatThousands(item.soldeActifPassif)}</div>
                   </>
                 ) : (
                   <div className="text-sm font-medium text-neutral-900">Qté: {formatThousands(item.quantite)}</div>

@@ -31,7 +31,11 @@ export const deduplicateMovementRows = (rows, getQuantity) => {
 
     if (dimensions.some((value) => !value)) return true;
 
-    const key = dimensions.join('|');
+    const statusValues = Array.isArray(item?.statut ?? item?.status)
+      ? (item.statut ?? item.status).map((status) => String(status).trim().toUpperCase()).sort().join(',')
+      : String(item?.statut ?? item?.status ?? '').trim().toUpperCase();
+    const offerId = getRelationId(item?.offerId || item?.metadata?.offerId);
+    const key = [...dimensions, String(item?.type || '').trim().toUpperCase(), statusValues, offerId].join('|');
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

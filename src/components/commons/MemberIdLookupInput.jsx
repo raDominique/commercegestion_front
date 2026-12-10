@@ -12,6 +12,7 @@ function MemberIdLookupInput({
   searchMode = 'id',
   onSearchModeChange,
   emailLookupLoading = false,
+  searchLabel = 'Rechercher',
   placeholder = 'ID membre (8 caractères) ou e-mail',
   className = '',
   ...inputProps
@@ -60,7 +61,7 @@ function MemberIdLookupInput({
         {emailLookupLoading
           ? <Loader size="sm" className="border-current border-t-transparent" />
           : <Search size={16} aria-hidden="true" />}
-        Rechercher
+        {searchLabel}
       </Button>
     </div>
   );

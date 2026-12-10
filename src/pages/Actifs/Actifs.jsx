@@ -6,7 +6,7 @@ import { Loader } from '../../components/ui/loader';
 import { getActifs } from '../../services/ledger.service';
 import { getActifsByIds } from '../../services/actifs.service';
 import { getProfile } from '../../services/auth.service';
-import { initializeTransaction, createInitializationsBulk } from '../../services/transaction.service';
+import { createInitializationsBulk } from '../../services/transaction.service';
 import { addShopItem, getMyShopItems, deleteShopItem, getShopItem } from '../../services/shop-available.service';
 import { selectAllProduits } from '../../services/product.service';
 import { getMySites } from '../../services/site.service';
@@ -80,6 +80,9 @@ const statutIsApproved = (s) => String(s).toUpperCase().includes('APPROVED');
 // - PENDING -> quantiteEnAttente
 const getQuantityLines = (item) => {
 	const statuts = getStatutArray(item?.statut);
+	if (String(item?.type || '').trim().toUpperCase() === 'ACTIF' && getQuantityValue(item?.quantite) < 0) {
+		return { lines: [{ label: 'Quantité', value: getQuantityValue(item.quantite) }], showLabels: false };
+	}
 	const hasApproved = statuts.some(statutIsApproved);
 	const hasPending = statuts.some(statutIsPending);
 	const disponibleQuantity = getQuantityValue(item?.quantiteDisponible);
@@ -360,14 +363,6 @@ const Actifs = () => {
 
 		try {
 			setLoadingAddStock(true);
-			const params = {
-				productId: selectedActifForStock.productId,
-				siteOrigineId,
-				quantite: stockForm.quantite,
-				prixUnitaire: selectedActifForStock.prixUnitaire || 0,
-				observations: stockForm.observations,
-			};
-
 			await createInitializationsBulk([{
 				productId: selectedActifForStock.productId,
 				siteOrigineId,
@@ -513,14 +508,6 @@ const Actifs = () => {
 
 		try {
 			setLoadingAddProduct(true);
-			const params = {
-				productId: addProductForm.productId,
-				siteOrigineId: addProductForm.siteId,
-				quantite: addProductForm.quantite,
-				prixUnitaire: addProductForm.prixUnitaire,
-				observations: '',
-			};
-
 			await createInitializationsBulk([{
 				productId: addProductForm.productId,
 				siteOrigineId: addProductForm.siteId,
@@ -596,7 +583,6 @@ const Actifs = () => {
 								<ActifsTableOrList
 									loading={loading}
 									actifs={actifs}
-									dateFormat={dateFormat}
 									isDesktop={isDesktop}
 									onShowDetail={handleShowDetail}
 									onOpenStockModal={handleOpenStockModal}
@@ -1000,7 +986,7 @@ export default Actifs;
 /* ============================================================
    ActifsTableOrList
    ============================================================ */
-function ActifsTableOrList({ loading, actifs, dateFormat, isDesktop, onShowDetail, onOpenStockModal, onOpenSellModal }) {
+function ActifsTableOrList({ loading, actifs, isDesktop, onShowDetail, onOpenStockModal, onOpenSellModal }) {
 	if (loading) return <div className="p-8 flex justify-center"><Loader message="Chargement..." /></div>;
 	if (!actifs || actifs.length === 0) return <div className="p-8 text-center text-neutral-400">Aucun actif trouvé</div>;
 

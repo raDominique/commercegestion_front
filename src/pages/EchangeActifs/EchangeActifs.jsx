@@ -28,7 +28,7 @@ import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import UserNotValidatedBanner from '../../components/commons/UserNotValidatedBanner.jsx';
 import PaginationControls from '../../components/commons/PaginationControls.jsx';
-import { getAllUsersSelect, getUserByEmail, getUsers } from '../../services/user.service';
+import { getUserByEmail, getUserById } from '../../services/user.service';
 import { MemberIdLookupInput } from '../../components/commons/MemberIdLookupInput.jsx';
 import { getSitesByUser } from '../../services/site.service';
 import { getQuantiteVendableBySite } from '../../services/actifs.service';
@@ -71,6 +71,8 @@ const asArray = (value) => {
   return [];
 };
 
+const unwrapUser = (value) => value?.user || value?.data?.user || value?.data?.data || value?.data || value;
+
 const getId = (value) => {
   if (!value) return '';
   if (typeof value === 'string') return value;
@@ -101,7 +103,6 @@ const EchangeActifs = () => {
   usePageTitle("Échange d'actifs");
   const { user } = useAuth();
 
-  const [users, setUsers] = useState([]);
   const [products, setProducts] = useState([]);
   const [detenteurSites, setDetenteurSites] = useState([]);
   const [siteActifs, setSiteActifs] = useState([]);
@@ -142,9 +143,9 @@ const EchangeActifs = () => {
   const [buyQuantity, setBuyQuantity] = useState('');
   const [buying, setBuying] = useState(false);
   const [draftOfferLines, setDraftOfferLines] = useState([]);
-  const [paymentHolderId, setPaymentHolderId] = useState('');
   const [paymentSites, setPaymentSites] = useState([]);
   const [paymentSiteId, setPaymentSiteId] = useState('');
+  const [loadingAcceptedSites, setLoadingAcceptedSites] = useState(false);
   const [acceptedPaymentLocations, setAcceptedPaymentLocations] = useState([]);
   const [mineOffers, setMineOffers] = useState([]);
   const [mineStatus, setMineStatus] = useState('all');
@@ -159,20 +160,6 @@ const EchangeActifs = () => {
     label: productLabel(product),
     decimales: Number(product.decimales ?? 6),
   })).filter((product) => product.id), [products]);
-
-  const userOptions = useMemo(() => users.map((member) => ({
-    id: getId(member),
-    label: userLabel(member),
-  })).filter((member) => member.id), [users]);
-
-  // Mapping ID membre (userId) -> utilisateur pour résoudre le _id du détenteur Y
-  const usersMap = useMemo(() => {
-    const map = {};
-    (users || []).forEach((u) => {
-      if (u && u.userId) map[u.userId] = u;
-    });
-    return map;
-  }, [users]);
 
   const detenteurSiteOptions = useMemo(() => detenteurSites.map((site) => ({
     id: getId(site),
@@ -195,11 +182,7 @@ const EchangeActifs = () => {
   const loadLookups = async () => {
     try {
       setLoadingLookups(true);
-      const [usersRes, productsRes] = await Promise.all([
-        getAllUsersSelect(),
-        selectAllProduits({ limit: 500 }),
-      ]);
-      setUsers(asArray(usersRes));
+      const productsRes = await selectAllProduits({ limit: 500 });
       setProducts(asArray(productsRes));
     } catch (err) {
       console.error('Erreur chargement référentiels échange:', err);
@@ -229,6 +212,24 @@ const EchangeActifs = () => {
     }
   };
 
+  const loadAcceptedDetenteurSites = async (detenteurId) => {
+    setPaymentSiteId('');
+    if (!detenteurId) {
+      setPaymentSites([]);
+      return;
+    }
+    try {
+      setLoadingAcceptedSites(true);
+      const result = await getSitesByUser(detenteurId);
+      setPaymentSites(asArray(result));
+    } catch {
+      setPaymentSites([]);
+      toast.error('Impossible de charger les sites de ce détenteur');
+    } finally {
+      setLoadingAcceptedSites(false);
+    }
+  };
+
   const loadSiteActifs = async (siteId) => {
     if (!siteId) {
       setSiteActifs([]);
@@ -252,8 +253,8 @@ const EchangeActifs = () => {
     limit: offersLimit,
     ...(filters.productAId !== 'all' ? { productAId: filters.productAId } : {}),
     ...(filters.productBId !== 'all' ? { productBId: filters.productBId } : {}),
-    ...(filters.detentaireAId !== 'all' ? { detentaireAId: filters.detentaireAId } : {}),
-    ...(filters.acceptedDetenteurBId !== 'all' ? { acceptedDetenteurBId: filters.acceptedDetenteurBId } : {}),
+    ...(filters.detentaireAId && filters.detentaireAId !== 'all' ? { detentaireAId: filters.detentaireAId } : {}),
+    ...(filters.acceptedDetenteurBId && filters.acceptedDetenteurBId !== 'all' ? { acceptedDetenteurBId: filters.acceptedDetenteurBId } : {}),
     ...(filters.minTaux !== '' ? { minTaux: filters.minTaux } : {}),
     ...(filters.maxTaux !== '' ? { maxTaux: filters.maxTaux } : {}),
     ...(filters.vendeurId ? { vendeurId: filters.vendeurId } : {}),
@@ -324,24 +325,29 @@ const EchangeActifs = () => {
     setResolvedDetenteurW(null);
   };
 
-  const addAcceptedPaymentLocation = () => {
-    if (!paymentHolderId || !paymentSiteId) return toast.error('Sélectionnez un détenteur et son site de paiement');
-    if (acceptedPaymentLocations.some((location) => location.detenteurId === paymentHolderId && location.siteId === paymentSiteId)) return;
-    setAcceptedPaymentLocations((current) => [...current, { detenteurId: paymentHolderId, siteId: paymentSiteId }]);
-    setPaymentSiteId('');
-  };
+  const addAcceptedDetenteur = () => {
+    if (!resolvedAcceptedDetenteur) return toast.error('Validez un détenteur avant de l’ajouter');
+    const id = getId(resolvedAcceptedDetenteur);
+    if (!id) return toast.error('Impossible de résoudre l’ID du détenteur');
 
-  const handlePaymentHolderChange = async (holderId) => {
-    setPaymentHolderId(holderId);
-    setPaymentSiteId('');
-    if (!holderId) return setPaymentSites([]);
-    try {
-      const result = await getSitesByUser(holderId);
-      setPaymentSites(asArray(result));
-    } catch {
-      setPaymentSites([]);
-      toast.error('Impossible de charger les sites de ce détenteur');
+    if (paymentSiteId) {
+      const alreadyAdded = acceptedPaymentLocations.some((location) => location.detenteurId === id && location.siteId === paymentSiteId);
+      if (alreadyAdded) return toast.error('Ce détenteur et ce site sont déjà ajoutés');
+      setOfferForm((prev) => ({ ...prev, acceptedDetenteurBIds: prev.acceptedDetenteurBIds.filter((holderId) => holderId !== id) }));
+      setAcceptedPaymentLocations((current) => [...current, { detenteurId: id, siteId: paymentSiteId }]);
+    } else {
+      if (offerForm.acceptedDetenteurBIds.includes(id)) return toast.error('Ce détenteur est déjà ajouté');
+      setAcceptedPaymentLocations((current) => current.filter((location) => location.detenteurId !== id));
+      setOfferForm((prev) => ({ ...prev, acceptedDetenteurBIds: [...prev.acceptedDetenteurBIds, id] }));
     }
+    setAcceptedDetenteurMembers((current) => current.some((member) => getId(member) === id) ? current : [...current, resolvedAcceptedDetenteur]);
+    setAcceptedDetenteurCode('');
+    setAcceptedDetenteurName('');
+    setResolvedAcceptedDetenteur(null);
+    setAcceptedDetenteurNotFound(false);
+    acceptedDetenteurSearchRef.current = '';
+    setPaymentSiteId('');
+    setPaymentSites([]);
   };
 
   const openBuyDialog = async (offer) => {
@@ -361,8 +367,10 @@ const EchangeActifs = () => {
         const siteId = getId(deposit.siteDestinationId || deposit.siteId || deposit.depotId);
         const available = Number(deposit.quantiteDisponible ?? deposit.quantiteMaxTransferable ?? deposit.quantiteDetenue ?? deposit.quantite ?? 0);
         if (available <= 0 || (deposit.status && deposit.status !== 'APPROVED')) return false;
-        if (exactLocations.length) return exactLocations.some((place) => getId(place.detenteurId) === holderId && getId(place.siteId) === siteId);
-        if (acceptedHolderIds.length) return acceptedHolderIds.includes(holderId);
+        if (exactLocations.length || acceptedHolderIds.length) {
+          return exactLocations.some((place) => getId(place.detenteurId) === holderId && getId(place.siteId) === siteId)
+            || acceptedHolderIds.includes(holderId);
+        }
         return holderId === getId(offer.detentaireAId || offer.detenteurA);
       }).map((deposit) => ({
         detenteurId: getId(deposit.detentaireId || deposit.detentaire || deposit.detenteurId),
@@ -422,7 +430,6 @@ const EchangeActifs = () => {
       setAcceptedDetenteurNotFound(false);
       acceptedDetenteurSearchRef.current = '';
       setAcceptedPaymentLocations([]);
-      setPaymentHolderId('');
       setPaymentSites([]);
       setPaymentSiteId('');
       setDetenteurWCode('');
@@ -517,11 +524,9 @@ const EchangeActifs = () => {
   const resolveAcceptedDetenteurByCode = async (code) => {
     setAcceptedDetenteurLookupLoading(true);
     try {
-      const res = await getUsers({ search: code, limit: 10 });
-      const arr = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      const member = arr.find((u) => u && u.userId === code) || arr[0] || null;
+      const member = unwrapUser(await getUserById(code));
       if (acceptedDetenteurSearchRef.current !== code) return;
-      if (!member || !member.userId) {
+      if (!member || !getId(member)) {
         setAcceptedDetenteurNotFound(true);
         setResolvedAcceptedDetenteur(null);
         setAcceptedDetenteurName('');
@@ -529,6 +534,7 @@ const EchangeActifs = () => {
       }
       setResolvedAcceptedDetenteur(member);
       setAcceptedDetenteurName(userLabel(member));
+      await loadAcceptedDetenteurSites(getId(member));
     } catch (err) {
       console.error('Erreur lors de la recherche du détenteur Y:', err);
       if (acceptedDetenteurSearchRef.current === code) {
@@ -544,11 +550,9 @@ const EchangeActifs = () => {
   const resolveDetenteurWByCode = async (code) => {
     setDetenteurWLookupLoading(true);
     try {
-      const res = await getUsers({ search: code, limit: 10 });
-      const arr = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
-      const member = arr.find((item) => item && item.userId === code) || arr[0] || null;
+      const member = unwrapUser(await getUserById(code));
       if (detenteurWSearchRef.current !== code) return;
-      if (!member || !member.userId) {
+      if (!member || !getId(member)) {
         setDetenteurWNotFound(true);
         setResolvedDetenteurW(null);
         setDetenteurWName('');
@@ -575,7 +579,7 @@ const EchangeActifs = () => {
     try {
       const member = await getUserByEmail(email);
       if (acceptedDetenteurSearchRef.current !== email) return;
-      if (!member?.userId) {
+      if (!member || !getId(member)) {
         setAcceptedDetenteurNotFound(true);
         setResolvedAcceptedDetenteur(null);
         setAcceptedDetenteurName('');
@@ -583,6 +587,7 @@ const EchangeActifs = () => {
       }
       setResolvedAcceptedDetenteur(member);
       setAcceptedDetenteurName(userLabel(member));
+      await loadAcceptedDetenteurSites(getId(member));
     } catch (err) {
       console.error('Erreur lors de la recherche du détenteur Y par e-mail:', err);
       if (acceptedDetenteurSearchRef.current === email) {
@@ -600,7 +605,7 @@ const EchangeActifs = () => {
     try {
       const member = await getUserByEmail(email);
       if (detenteurWSearchRef.current !== email) return;
-      if (!member?.userId) {
+      if (!member || !getId(member)) {
         setDetenteurWNotFound(true);
         setResolvedDetenteurW(null);
         setDetenteurWName('');
@@ -645,7 +650,7 @@ const EchangeActifs = () => {
 
   const handleDetenteurWCodeChange = (event) => {
     const rawValue = event.target.value;
-    const val = rawValue.includes('@') ? rawValue : rawValue.toUpperCase();
+    const val = rawValue;
     const code = (val || '').trim();
     detenteurWSearchRef.current = code.includes('@') ? code.toLowerCase() : code;
     setDetenteurWNotFound(false);
@@ -668,26 +673,20 @@ const EchangeActifs = () => {
     setOfferForm((prev) => ({ ...prev, detenteurAId: '', depotAId: '', productAId: '' }));
     setDetenteurSites([]);
     setSiteActifs([]);
-    const member = usersMap[code] || null;
-    if (member) {
-      setResolvedDetenteurW(member);
-      setDetenteurWName(userLabel(member));
-      setOfferForm((prev) => ({ ...prev, detenteurAId: getId(member) }));
-      loadDetenteurSites(getId(member));
-      return;
-    }
     resolveDetenteurWByCode(code);
   };
 
   const handleAcceptedDetenteurCodeChange = (event) => {
     const rawValue = event.target.value;
-    const val = rawValue.includes('@') ? rawValue : rawValue.toUpperCase();
+    const val = rawValue;
     const code = (val || '').trim();
     acceptedDetenteurSearchRef.current = code.includes('@') ? code.toLowerCase() : code;
     setAcceptedDetenteurNotFound(false);
     setResolvedAcceptedDetenteur(null);
     setAcceptedDetenteurName('');
     setAcceptedDetenteurCode(val);
+    setPaymentSites([]);
+    setPaymentSiteId('');
   };
 
   const handleAcceptedDetenteurIdSearch = (value) => {
@@ -698,38 +697,7 @@ const EchangeActifs = () => {
     setAcceptedDetenteurNotFound(false);
     setResolvedAcceptedDetenteur(null);
     setAcceptedDetenteurName('');
-    const member = usersMap[code] || null;
-    if (member) {
-      setResolvedAcceptedDetenteur(member);
-      setAcceptedDetenteurName(userLabel(member));
-      return;
-    }
     resolveAcceptedDetenteurByCode(code);
-  };
-
-  const addAcceptedDetenteur = () => {
-    if (!resolvedAcceptedDetenteur) {
-      toast.error("Veuillez saisir un ID de détenteur Y valide");
-      return;
-    }
-    const id = getId(resolvedAcceptedDetenteur);
-    if (!id) {
-      toast.error("Impossible de résoudre l'ID du détenteur Y");
-      return;
-    }
-    if (offerForm.acceptedDetenteurBIds.includes(id)) {
-      toast.error('Ce détenteur Y est déjà ajouté');
-      return;
-    }
-    setOfferForm((prev) => ({
-      ...prev,
-      acceptedDetenteurBIds: [...prev.acceptedDetenteurBIds, id],
-    }));
-    setAcceptedDetenteurMembers((prev) => [...prev, resolvedAcceptedDetenteur]);
-    setAcceptedDetenteurCode('');
-    setAcceptedDetenteurName('');
-    setResolvedAcceptedDetenteur(null);
-    setAcceptedDetenteurNotFound(false);
   };
 
   const removeAcceptedDetenteur = (id) => {
@@ -737,6 +705,7 @@ const EchangeActifs = () => {
       ...prev,
       acceptedDetenteurBIds: prev.acceptedDetenteurBIds.filter((detenteurId) => detenteurId !== id),
     }));
+    setAcceptedPaymentLocations((items) => items.filter((item) => item.detenteurId !== id));
     setAcceptedDetenteurMembers((prev) => prev.filter((member) => getId(member) !== id));
   };
 
@@ -957,112 +926,77 @@ const EchangeActifs = () => {
             </div>
 
             <Card className="border-neutral-200 bg-white">
-              <div className="p-4">
-                <Label>Détenteurs Y acceptés pour le produit B</Label>
-                <p className="text-xs text-neutral-500 mt-1">
-                  Saisissez l'ID du détenteur Y ou son adresse e-mail pour le rechercher, puis ajoutez-le.
-                </p>
-                <div className="mt-4">
-                  <div className="space-y-2">
-                    <div className="space-y-2">
-                      <MemberIdLookupInput
-                        placeholder="ID du détenteur Y (8 caractères) ou e-mail"
-                        value={acceptedDetenteurCode}
-                        emailLookupLoading={acceptedDetenteurLookupLoading}
-                        searchMode={acceptedDetenteurSearchMode}
-                        onSearchModeChange={setAcceptedDetenteurSearchMode}
-                        onSearch={(value, mode) => {
-                          if (mode === 'email') {
-                            handleAcceptedDetenteurEmailSearch(String(value || '').trim());
-                            return;
-                          }
-                          handleAcceptedDetenteurIdSearch(value);
-                        }}
-                        onChange={handleAcceptedDetenteurCodeChange}
-                        className={`bg-white ${acceptedDetenteurNotFound ? 'border-red-400' : ''}`}
-                      />
-                      <div className="relative">
-                        <Input
-                          placeholder={acceptedDetenteurNotFound ? 'Membre non trouvé' : 'Nom du détenteur Y'}
-                          value={acceptedDetenteurName}
-                          readOnly
-                          disabled={acceptedDetenteurLookupLoading}
-                          className={`bg-neutral-100 text-neutral-700 pr-9 ${acceptedDetenteurNotFound ? 'border-red-400 text-red-600' : 'border-neutral-300'}`}
-                        />
-                        {acceptedDetenteurLookupLoading && (
-                          <Loader size="sm" className="absolute right-2.5 top-1/2 -translate-y-1/2 border-neutral-400 border-t-transparent shrink-0" />
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      {acceptedDetenteurLookupLoading ? (
-                        <span className="text-neutral-400" />
-                      ) : resolvedAcceptedDetenteur ? (
-                        <span className="text-emerald-600">Membre valide</span>
-                      ) : acceptedDetenteurNotFound ? (
-                        <span className="text-red-600">Membre invalide</span>
-                      ) : (acceptedDetenteurCode && !acceptedDetenteurCode.includes('@') && acceptedDetenteurCode.length !== 8) ? (
-                        <span className="text-amber-600">L'ID doit contenir exactement 8 caractères</span>
-                      ) : (
-                        <span className="text-neutral-500" />
-                      )}
-                      <span className="text-neutral-400">{acceptedDetenteurCode.includes('@') ? '' : `${acceptedDetenteurCode.length}/8`}</span>
-                    </div>
-                    {acceptedDetenteurNotFound && (
-                      <p className="text-xs text-red-600">Aucun membre trouvé avec cet ID ou cette adresse e-mail.</p>
-                    )}
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        size="sm"
-                        color="default"
-                        disabled={!resolvedAcceptedDetenteur}
-                        onClick={addAcceptedDetenteur}
-                        className="w-full sm:w-auto"
-                      >
-                        Ajouter
-                      </Button>
-                    </div>
-                  </div>
+              <div className="space-y-3 p-4">
+                <div>
+                  <Label>Détenteurs de contrepartie acceptés</Label>
+                  <p className="mt-1 text-xs text-neutral-500">Validez un membre. Sans site choisi, le détenteur est accepté sur tous ses dépôts.</p>
                 </div>
-                {acceptedDetenteurMembers.length > 0 && (
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {acceptedDetenteurMembers.map((member) => {
-                      const id = getId(member);
-                      return (
-                        <span key={id} className="inline-flex items-center gap-1.5 rounded-full bg-neutral-100 border border-neutral-200 px-3 py-1 text-sm text-neutral-700">
-                          {userLabel(member)}
-                          <button
-                            type="button"
-                            onClick={() => removeAcceptedDetenteur(id)}
-                            aria-label={`Retirer ${userLabel(member)}`}
-                            className="text-neutral-400 hover:text-red-600 focus:outline-none"
-                          >
-                            ×
-                          </button>
-                        </span>
-                      );
+                <div className="grid grid-cols-1 items-start gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(180px,0.45fr)_auto]">
+                  <MemberIdLookupInput
+                    placeholder="ID membre (8 caractères) ou e-mail"
+                    value={acceptedDetenteurCode}
+                    emailLookupLoading={acceptedDetenteurLookupLoading || loadingAcceptedSites}
+                    searchMode={acceptedDetenteurSearchMode}
+                    onSearchModeChange={(mode) => {
+                      setAcceptedDetenteurSearchMode(mode);
+                      setAcceptedDetenteurCode('');
+                      setResolvedAcceptedDetenteur(null);
+                      setAcceptedDetenteurName('');
+                      setAcceptedDetenteurNotFound(false);
+                      setPaymentSites([]);
+                      setPaymentSiteId('');
+                      acceptedDetenteurSearchRef.current = '';
+                    }}
+                    onSearch={(value, mode) => {
+                      if (mode === 'email') {
+                        handleAcceptedDetenteurEmailSearch(String(value || '').trim());
+                        return;
+                      }
+                      handleAcceptedDetenteurIdSearch(value);
+                    }}
+                    onChange={handleAcceptedDetenteurCodeChange}
+                    searchLabel="Valider comme membre"
+                    className={`bg-white ${acceptedDetenteurNotFound ? 'border-red-400' : ''}`}
+                  />
+                  <Select value={paymentSiteId || '__no_site__'} onValueChange={(value) => setPaymentSiteId(value === '__no_site__' ? '' : value)} disabled={!resolvedAcceptedDetenteur || loadingAcceptedSites}>
+                    <SelectTrigger className="bg-white"><SelectValue placeholder="Site (facultatif)" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__no_site__">Tous les dépôts</SelectItem>
+                      {paymentSites.map((site) => <SelectItem key={getId(site)} value={getId(site)}>{siteLabel(site)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" color="default" disabled={!resolvedAcceptedDetenteur || acceptedDetenteurLookupLoading || loadingAcceptedSites} onClick={addAcceptedDetenteur}>
+                    Ajouter
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {acceptedDetenteurLookupLoading || loadingAcceptedSites ? <span className="text-neutral-500">Validation du membre et chargement des sites…</span> : resolvedAcceptedDetenteur ? (
+                    <span className="text-emerald-600">Membre valide : {acceptedDetenteurName}</span>
+                  ) : acceptedDetenteurNotFound ? <span className="text-red-600">Membre introuvable</span> : acceptedDetenteurCode && !acceptedDetenteurCode.includes('@') && acceptedDetenteurCode.length !== 8 ? (
+                    <span className="text-amber-600">L'ID doit contenir exactement 8 caractères</span>
+                  ) : <span />}
+                  <span className="text-neutral-400">{acceptedDetenteurCode.includes('@') ? '' : `${acceptedDetenteurCode.length}/8`}</span>
+                </div>
+                {acceptedDetenteurNotFound && <p className="text-xs text-red-600">Aucun membre trouvé avec cet ID ou cette adresse e-mail.</p>}
+
+                {(offerForm.acceptedDetenteurBIds.length > 0 || acceptedPaymentLocations.length > 0) && (
+                  <div className="flex flex-wrap gap-2 border-t border-neutral-200 pt-3">
+                    {offerForm.acceptedDetenteurBIds.map((id) => {
+                      const member = acceptedDetenteurMembers.find((item) => getId(item) === id);
+                      return <Badge key={id} variant="secondary" className="gap-1">
+                        {userLabel(member || id)} · Tous les dépôts
+                        <button type="button" className="ml-1" onClick={() => removeAcceptedDetenteur(id)} aria-label="Retirer le détenteur accepté">×</button>
+                      </Badge>;
+                    })}
+                    {acceptedPaymentLocations.map((location) => {
+                      const member = acceptedDetenteurMembers.find((item) => getId(item) === location.detenteurId);
+                      return <Badge key={`${location.detenteurId}-${location.siteId}`} variant="outline" className="gap-1">
+                        {userLabel(member || location.detenteurId)} · {siteLabel(paymentSites.find((site) => getId(site) === location.siteId) || location.siteId)}
+                        <button type="button" className="ml-1" onClick={() => setAcceptedPaymentLocations((items) => items.filter((item) => item.detenteurId !== location.detenteurId || item.siteId !== location.siteId))} aria-label="Retirer le site accepté">×</button>
+                      </Badge>;
                     })}
                   </div>
                 )}
-                <div className="mt-5 border-t border-neutral-200 pt-4 space-y-3">
-                  <div>
-                    <Label>Lieux de paiement acceptés (facultatif)</Label>
-                    <p className="text-xs text-neutral-500 mt-1">Choisissez des sites précis où l’acheteur pourra payer le produit B.</p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <Select value={paymentHolderId} onValueChange={handlePaymentHolderChange}>
-                      <SelectTrigger className="bg-white"><SelectValue placeholder="Détenteur Y" /></SelectTrigger>
-                      <SelectContent>{userOptions.map((member) => <SelectItem key={member.id} value={member.id}>{member.label}</SelectItem>)}</SelectContent>
-                    </Select>
-                    <Select value={paymentSiteId} onValueChange={setPaymentSiteId} disabled={!paymentHolderId || paymentSites.length === 0}>
-                      <SelectTrigger className="bg-white"><SelectValue placeholder="Site de paiement" /></SelectTrigger>
-                      <SelectContent>{paymentSites.map((site) => <SelectItem key={getId(site)} value={getId(site)}>{siteLabel(site)}</SelectItem>)}</SelectContent>
-                    </Select>
-                    <Button type="button" variant="outline" onClick={addAcceptedPaymentLocation}>Ajouter le lieu</Button>
-                  </div>
-                  {acceptedPaymentLocations.length > 0 && <div className="flex flex-wrap gap-2">{acceptedPaymentLocations.map((location) => <Badge key={`${location.detenteurId}-${location.siteId}`} variant="secondary">{userLabel(users.find((member) => getId(member) === location.detenteurId))} · {siteLabel(paymentSites.find((site) => getId(site) === location.siteId) || location.siteId)}<button type="button" className="ml-2 text-neutral-500" onClick={() => setAcceptedPaymentLocations((items) => items.filter((item) => item.siteId !== location.siteId || item.detenteurId !== location.detenteurId))} aria-label="Retirer le lieu">×</button></Badge>)}</div>}
-                </div>
               </div>
             </Card>
 
@@ -1097,25 +1031,19 @@ const EchangeActifs = () => {
               </SelectContent>
             </Select>
 
-            <Select value={filters.detentaireAId} onValueChange={(value) => setFilters((prev) => ({ ...prev, detentaireAId: value }))}>
-              <SelectTrigger className="bg-white"><SelectValue placeholder="Détenteur W" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Tous les détenteurs W</SelectItem>
-                {userOptions.map((member) => (
-                  <SelectItem key={member.id} value={member.id}>{member.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Input
+              placeholder="ID du détenteur W"
+              value={filters.detentaireAId === 'all' ? '' : filters.detentaireAId}
+              onChange={(event) => setFilters((prev) => ({ ...prev, detentaireAId: event.target.value || 'all' }))}
+              className="bg-white"
+            />
 
-            <Select value={filters.acceptedDetenteurBId} onValueChange={(value) => setFilters((prev) => ({ ...prev, acceptedDetenteurBId: value }))}>
-              <SelectTrigger className="bg-white"><SelectValue placeholder="Détenteur Y" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Tous les détenteurs Y</SelectItem>
-                {userOptions.map((member) => (
-                  <SelectItem key={member.id} value={member.id}>{member.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Input
+              placeholder="ID du détenteur accepté"
+              value={filters.acceptedDetenteurBId === 'all' ? '' : filters.acceptedDetenteurBId}
+              onChange={(event) => setFilters((prev) => ({ ...prev, acceptedDetenteurBId: event.target.value || 'all' }))}
+              className="bg-white"
+            />
 
             <Input
               type="number"
@@ -1167,7 +1095,7 @@ const EchangeActifs = () => {
                       <TableHead>Produit B</TableHead>
                       <TableHead>Taux</TableHead>
                       <TableHead>Détenteur W</TableHead>
-                      <TableHead>Détenteurs Y acceptés</TableHead>
+                      <TableHead>Détenteurs de contrepartie acceptés</TableHead>
                       <TableHead className="text-right">Action</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -1222,7 +1150,7 @@ const EchangeActifs = () => {
                         <div className="text-neutral-900 wrap-break-word">{userLabel(offer.detentaireAId || offer.detenteurA || offer.detentaireA)}</div>
                       </div>
                       <div className="text-sm">
-                        <div className="text-xs text-neutral-500 mb-1">Détenteurs Y acceptés</div>
+                        <div className="text-xs text-neutral-500 mb-1">Détenteurs de contrepartie acceptés</div>
                         {renderAcceptedDetenteurs(offer)}
                         {renderAcceptedPaymentLocations(offer)}
                       </div>

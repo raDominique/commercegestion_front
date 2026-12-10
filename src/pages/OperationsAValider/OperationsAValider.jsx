@@ -28,6 +28,7 @@ import {
 } from '../../components/ui/dialog';
 import { Checkbox } from '../../components/ui/checkbox';
 import { approveTransactionsBulk, rejectTransactionsBulk } from '../../services/transaction.service';
+import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
 
 const OperationsAValider = () => {
   usePageTitle('Opérations à valider');
@@ -38,8 +39,6 @@ const OperationsAValider = () => {
   const isAdmin = user?.userAccess === 'Admin';
   const getEntityId = (value) => String(value?._id || value?.id || value || '');
   const canDecide = (transaction) => transaction?.status === 'PENDING' && (isAdmin || getEntityId(transaction?.recipientId) === currentUserId);
-  const canConfirm = (transaction) => transaction?.status === 'AWAITING_CONFIRMATION' && getEntityId(transaction?.initiatorId) === currentUserId;
-
   const [pendingTransactions, setPendingTransactions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);

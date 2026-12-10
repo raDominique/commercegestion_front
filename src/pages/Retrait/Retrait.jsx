@@ -10,7 +10,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '.
 import useScreenType from '../../utils/useScreenType';
 import { Badge } from '../../components/ui/badge';
 import { formatThousands } from '../../utils/formatNumber';
-import { getUserTransactions, returnStockToAMember, createReturnsBulk, getWithdrawable, withdrawAll } from '../../services/transaction.service';
+import { getUserTransactions, createReturnsBulk, getWithdrawable, withdrawAll } from '../../services/transaction.service';
 import { getFullMediaUrl } from '../../services/media.service';
 import { getUserByEmail, getUsers } from '../../services/user.service';
 import { getMySites, getSitesByUser } from '../../services/site.service';
@@ -65,8 +65,6 @@ const Retrait = () => {
 	useEffect(() => {
 		if (integralSelf) setIntegralHolderId(currentUserId);
 	}, [integralSelf, currentUserId]);
-	const [integralSiteId, setIntegralSiteId] = useState('');
-	const [integralProductId, setIntegralProductId] = useState('');
 	const [integralSiteDestinationId, setIntegralSiteDestinationId] = useState('');
 	const [integralObservations, setIntegralObservations] = useState('');
 	const [integralPreview, setIntegralPreview] = useState(null);
@@ -363,7 +361,7 @@ const Retrait = () => {
 			setProductSearch('');
 			setSiteDestinationSearch('');
 			setSiteDestinationHighlighted(0);
-			toast.success(response?.data?.message || 'Retrait envoyé et en attente d’approbation.');
+			toast.success(result?.message || 'Retrait envoyé et en attente d’approbation.');
 			await fetchPassifs();
 		} catch (error) {
 			console.error('Erreur lors du retrait du stock:', error);
@@ -824,7 +822,6 @@ const Retrait = () => {
 														resolveMemberByEmail(search).then(found => {
 															if (memberSearchCodeRef.current !== search) return;
 															if (!found) return setMemberNotFound(true);
-															const foundName = ([found.userName, found.userFirstname].filter(Boolean).join(' ') || found.userNickName || '');
 															setIntegralHolderId(found._id);
 															setIntegralHolderCode(found.userId || inputValue);
 															// auto-fetch preview
@@ -842,7 +839,6 @@ const Retrait = () => {
 													resolveMemberByCode(code).then(found => {
 														if (memberSearchCodeRef.current !== code) return;
 														if (!found) return setMemberNotFound(true);
-														const foundName = ([found.userName, found.userFirstname].filter(Boolean).join(' ') || found.userNickName || '');
 														setIntegralHolderId(found._id);
 														// auto-fetch preview
 														const tk = getAccessToken(); setIntegralLoading(true); setIntegralPreview(null); getWithdrawable(found._id, {}, tk).then((res) => setIntegralPreview(res)).catch(() => toast.error('Erreur aperçu')).finally(() => setIntegralLoading(false));
