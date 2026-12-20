@@ -23,6 +23,11 @@ function Sidebar({ user, isDesktop = true }) {
       '/operations-a-valider',
       '/mes-sites',
       '/parrainages',
+      '/mes-depositaires',
+      '/mes-deposants',
+      '/mes-prix',
+      '/mes-agents',
+      '/mes-mandats',
       '/mon-compte/audit'
     ].includes(r.path);
     const requiresValidation = r.userValidated === true;

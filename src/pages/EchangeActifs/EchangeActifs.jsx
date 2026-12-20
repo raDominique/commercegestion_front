@@ -33,6 +33,7 @@ import { MemberIdLookupInput } from '../../components/commons/MemberIdLookupInpu
 import { getSitesByUser } from '../../services/site.service';
 import { getQuantiteVendableBySite } from '../../services/actifs.service';
 import { selectAllProduits } from '../../services/product.service';
+import { getDefaultPrices, findDefaultPrice } from '../../services/defaultPrice.service';
 import { createExchangePublication, getExchangeOffers, getMyExchangeOffers, cancelExchangeOffer, cancelExchangePublication, buyExchangeOffer } from '../../services/exchange.service';
 import { getMyDepositsAtOthers } from '../../services/transaction.service';
 import { getAccessToken } from '../../services/token.service';
@@ -108,6 +109,9 @@ const EchangeActifs = () => {
   const [siteActifs, setSiteActifs] = useState([]);
 
   const [offerForm, setOfferForm] = useState(initialOfferForm);
+  const offerFormRef = useRef(offerForm);
+  const prefillRequestRef = useRef(0);
+  offerFormRef.current = offerForm;
   const [creating, setCreating] = useState(false);
   const [loadingLookups, setLoadingLookups] = useState(false);
   const [loadingSites, setLoadingSites] = useState(false);
@@ -281,6 +285,40 @@ const EchangeActifs = () => {
   useEffect(() => {
     loadLookups();
   }, []);
+
+  useEffect(() => {
+    const requestId = prefillRequestRef.current + 1;
+    prefillRequestRef.current = requestId;
+    const { detenteurAId, depotAId, productAId } = offerForm;
+    const token = getAccessToken();
+    if (!token || !detenteurAId || !depotAId || !productAId) return undefined;
+
+    let active = true;
+    const productBAtStart = offerFormRef.current.productBId;
+    const tauxAtStart = offerFormRef.current.tauxEchange;
+    getDefaultPrices({ productId: productAId, detentaireId: detenteurAId, siteId: depotAId }, token)
+      .then((response) => {
+        if (!active || prefillRequestRef.current !== requestId) return;
+        const price = findDefaultPrice(response, { productId: productAId, detentaireId: detenteurAId, siteId: depotAId });
+        if (!price) return;
+        const counterProductId = getId(price.counterProductId);
+        setOfferForm((previous) => {
+          const updates = {};
+          if (counterProductId && previous.productBId === productBAtStart) {
+            updates.productBId = counterProductId;
+          }
+          if (price.rate !== undefined && price.rate !== null && previous.tauxEchange === tauxAtStart) {
+            updates.tauxEchange = String(price.rate);
+          }
+          return Object.keys(updates).length > 0 ? { ...previous, ...updates } : previous;
+        });
+      })
+      .catch((error) => {
+        console.error('Impossible de charger le prix par défaut:', error);
+      });
+
+    return () => { active = false; };
+  }, [offerForm.detenteurAId, offerForm.depotAId, offerForm.productAId]);
 
   useEffect(() => {
     loadOffers();

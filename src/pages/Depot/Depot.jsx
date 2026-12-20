@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Card } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -25,6 +26,7 @@ import { getQuantiteVendableBySite } from '../../services/actifs.service';
 import { getAccessToken } from '../../services/token.service';
 import { TransactionType, getTransactionStatusBadgeProps } from '../../constants/transaction.enums';
 import { getTransactionErrorMessage } from '../../utils/transactionErrors.js';
+import { getApiErrorCode, getApiErrorStatus } from '../../utils/apiHelpers.js';
 import { getQuantityStepString } from '../../utils/productPrecision.js';
 
 const Depot = () => {
@@ -83,6 +85,7 @@ const Depot = () => {
 	const [memberNotFound, setMemberNotFound] = useState(false);
 	const [memberSearchMode, setMemberSearchMode] = useState('id');
 	const memberSearchCodeRef = useRef('');
+	const [custodyError, setCustodyError] = useState('');
 	// Données filtrées
 	const filteredOriginSites = allSites.filter(site => site.siteName.toLowerCase().includes(siteOriginSearch.toLowerCase()));
 	const filteredProducts = productsOnSite.filter(item => (item.productName || '').toLowerCase().includes(productSearch.toLowerCase()));
@@ -269,6 +272,7 @@ const Depot = () => {
 
 	const handleTransferSubmit = async e => {
 		e.preventDefault();
+		setCustodyError('');
 
 		if (!transferForm.siteOrigineId || !transferForm.productId || !transferForm.quantite || !transferForm.siteDestinationId || !transferForm.detentaire) {
 			toast.error('Veuillez remplir tous les champs obligatoires');
@@ -334,7 +338,10 @@ const Depot = () => {
 			await fetchActifs();
 		} catch (error) {
 			console.error('Erreur lors du transfert:', error);
-			toast.error(getTransactionErrorMessage(error, 'Erreur lors du dépôt'));
+			const message = getTransactionErrorMessage(error, 'Erreur lors du dépôt');
+			const isCustodyError = getApiErrorStatus(error) === 403 || getApiErrorCode(error) === 'CUSTODY_RELATIONSHIP_REQUIRED';
+			setCustodyError(isCustodyError ? message : '');
+			toast.error(message);
 		} finally {
 			setSaving(false);
 		}
@@ -806,6 +813,15 @@ const Depot = () => {
 									</div>
 								)}
 							</div>
+
+							{custodyError && (
+								<div className="flex flex-col gap-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+									<p>{custodyError}</p>
+									<Button asChild size="sm" color="default" className="w-full shrink-0 sm:w-auto">
+										<Link to="/mes-depositaires?demande=1">Ouvrir Mes dépositaires</Link>
+									</Button>
+								</div>
+							)}
 
 							<div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
 							<Button variant="outline" type="button" className="w-full sm:w-auto" onClick={() => {

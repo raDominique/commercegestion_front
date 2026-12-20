@@ -21,6 +21,9 @@ import FileDownload from '@mui/icons-material/FileDownload';
 import Assessment from '@mui/icons-material/Assessment';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import Outbox from '@mui/icons-material/Outbox';
+import PriceChange from '@mui/icons-material/PriceChange';
+import SupportAgent from '@mui/icons-material/SupportAgent';
+import AssignmentInd from '@mui/icons-material/AssignmentInd';
 
 import Login from '../pages/Login/Login.jsx';
 import Register from '../pages/Register/Register.jsx';
@@ -50,6 +53,11 @@ import EchangeActifs from '../pages/EchangeActifs/EchangeActifs.jsx';
 import AchatVente from '../pages/AchatVente/AchatVente.jsx';
 import Notifications from '../pages/Notifications/Notifications.jsx';
 import Conventions from '../pages/Conventions/Conventions.jsx';
+import MesDepositaires from '../pages/MesDepositaires/MesDepositaires.jsx';
+import MesDeposants from '../pages/MesDeposants/MesDeposants.jsx';
+import MesPrix from '../pages/MesPrix/MesPrix.jsx';
+import MesAgents from '../pages/MesAgents/MesAgents.jsx';
+import MesMandats from '../pages/MesMandats/MesMandats.jsx';
 
 export const publicRoutes = [
     { path: '/login', element: Login },
@@ -84,6 +92,11 @@ export const privateRoutes = [
     { path: '/operations-a-valider', element: OperationsAValider, role: 'Utilisateur,Admin', userValidated: true, icon: FactCheck, label: 'Opérations à valider' },
     { path: '/mes-sites', element: MesSites, role: 'Utilisateur,Admin', userValidated: true, icon: Public },
     { path: '/parrainages', element: Parrainages, role: 'Utilisateur,Admin', userValidated: true, icon: Group },
+    { path: '/mes-depositaires', element: MesDepositaires, role: 'Utilisateur,Admin', userValidated: true, icon: Handshake, label: 'Mes dépositaires' },
+    { path: '/mes-deposants', element: MesDeposants, role: 'Utilisateur,Admin', userValidated: true, icon: Group, label: 'Mes déposants' },
+    { path: '/mes-prix', element: MesPrix, role: 'Utilisateur,Admin', userValidated: true, icon: PriceChange, label: 'Mes prix' },
+    { path: '/mes-agents', element: MesAgents, role: 'Utilisateur,Admin', userValidated: true, icon: SupportAgent, label: 'Mes agents' },
+    { path: '/mes-mandats', element: MesMandats, role: 'Utilisateur,Admin', userValidated: true, icon: AssignmentInd, label: 'Mes mandats' },
     // Routes strictement admin
     { path: '/admin/produits', element: AdminProducts, role: 'Admin', icon: Inventory, label: 'Produits' },
     { path: '/admin/cpc', element: AdminCpc, role: 'Admin', icon: QrCodeIcon, label: 'CPC' },

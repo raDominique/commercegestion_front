@@ -8,6 +8,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../../components/ui/select';
 import { toast } from 'sonner';
 import { createPrivateExchange, createPrivateExchangesBulk } from '../../services/transaction.service';
+import { getDefaultPrices, findDefaultPrice } from '../../services/defaultPrice.service';
 import { getUserByEmail, getUserById } from '../../services/user.service';
 import { getSitesByUser } from '../../services/site.service';
 import { getQuantiteVendableBySite } from '../../services/actifs.service';
@@ -97,6 +98,11 @@ const AchatVente = () => {
   const [exchangeRatio, setExchangeRatio] = useState('');
   const [observations, setObservations] = useState('');
   const [draftItems, setDraftItems] = useState([]);
+  const productBIdRef = useRef(productBId);
+  const exchangeRatioRef = useRef(exchangeRatio);
+  const prefillRequestRef = useRef(0);
+  productBIdRef.current = productBId;
+  exchangeRatioRef.current = exchangeRatio;
 
   useEffect(() => {
     let active = true;
@@ -189,6 +195,35 @@ const AchatVente = () => {
     }).finally(() => { if (active) setLoadingProductsA(false); });
     return () => { active = false; };
   }, [siteAId]);
+
+  useEffect(() => {
+    const requestId = prefillRequestRef.current + 1;
+    prefillRequestRef.current = requestId;
+    const token = getAccessToken();
+    if (!token || !holderAId || !siteAId || !productAId) return undefined;
+
+    let active = true;
+    const productBAtStart = productBIdRef.current;
+    const ratioAtStart = exchangeRatioRef.current;
+    getDefaultPrices({ productId: productAId, detentaireId: holderAId, siteId: siteAId }, token)
+      .then((response) => {
+        if (!active || prefillRequestRef.current !== requestId) return;
+        const price = findDefaultPrice(response, { productId: productAId, detentaireId: holderAId, siteId: siteAId });
+        if (!price) return;
+        const counterProductId = getId(price.counterProductId);
+        if (counterProductId && productBIdRef.current === productBAtStart) {
+          setProductBId(counterProductId);
+        }
+        if (price.rate !== undefined && price.rate !== null && exchangeRatioRef.current === ratioAtStart) {
+          setExchangeRatio(String(price.rate));
+        }
+      })
+      .catch((error) => {
+        console.error('Impossible de charger le prix par défaut:', error);
+      });
+
+    return () => { active = false; };
+  }, [holderAId, siteAId, productAId]);
 
   const selectedProductA = useMemo(() => productsA.find((product) => product.id === productAId), [productsA, productAId]);
   const selectedProductB = useMemo(() => productsB.find((product) => product.id === productBId), [productsB, productBId]);
