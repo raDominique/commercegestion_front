@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Card } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import { Label } from '../../components/ui/label';
@@ -34,8 +35,14 @@ const Retrait = () => {
 	const dateFormat = useDateFormat();
 	const { isDesktop } = useScreenType();
 	usePageTitle('Retrait');
+	const location = useLocation();
+	const isIntegralRoute = location.pathname === '/retrait-integral';
 
-	const [activeTab, setActiveTab] = useState('list');
+	const [activeTab, setActiveTab] = useState(isIntegralRoute ? 'integral' : 'list');
+
+	useEffect(() => {
+		setActiveTab(isIntegralRoute ? 'integral' : 'list');
+	}, [isIntegralRoute]);
 	const [integralSelf, setIntegralSelf] = useState(true);
 	const [integralHolderId, setIntegralHolderId] = useState('');
 	const [integralHolderCode, setIntegralHolderCode] = useState('');
@@ -65,6 +72,20 @@ const Retrait = () => {
 	useEffect(() => {
 		if (integralSelf) setIntegralHolderId(currentUserId);
 	}, [integralSelf, currentUserId]);
+
+	// Charger automatiquement l'aperçu d'auto-retrait intégral à l'ouverture de l'onglet
+	useEffect(() => {
+		if (activeTab !== 'integral' || !integralSelf || !currentUserId) return undefined;
+		let mounted = true;
+		const token = getAccessToken();
+		setIntegralLoading(true);
+		setIntegralPreview(null);
+		getWithdrawable(currentUserId, {}, token)
+			.then((res) => { if (mounted) setIntegralPreview(res); })
+			.catch(() => { if (mounted) toast.error("Erreur lors du chargement de l'aperçu"); })
+			.finally(() => { if (mounted) setIntegralLoading(false); });
+		return () => { mounted = false; };
+	}, [activeTab, integralSelf, currentUserId]);
 	const [integralSiteDestinationId, setIntegralSiteDestinationId] = useState('');
 	const [integralObservations, setIntegralObservations] = useState('');
 	const [integralPreview, setIntegralPreview] = useState(null);
@@ -377,11 +398,11 @@ const Retrait = () => {
 				<UserNotValidatedBanner />
 			) : (
 				<>
+				{!isIntegralRoute && (
 				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
 						<TabsTrigger value="list" title="Historique de mes retraits">Historique de mes retraits</TabsTrigger>
 						<TabsTrigger value="form" title="Formulaire de retrait">Formulaire de retrait</TabsTrigger>
-						<TabsTrigger value="integral" title="Retrait intégral">Retrait intégral</TabsTrigger>
 					</TabsList>
 
 					<TabsContent value="list" className="space-y-6">
@@ -774,7 +795,9 @@ const Retrait = () => {
 								</form>
 							</Card>
 						</TabsContent>
-						<TabsContent value="integral">
+				</Tabs>
+				)}
+				{isIntegralRoute && (
 							<Card className="border-neutral-200 bg-white">
 								<div className="px-4 pt-4">
 									<h2 className="text-lg font-semibold text-neutral-900">Retrait intégral</h2>
@@ -788,10 +811,6 @@ const Retrait = () => {
 												setIntegralHolderCode(currentUserId);
 												setIntegralHolderId(currentUserId);
 												setMemberNotFound(false);
-												const token = getAccessToken();
-												setIntegralLoading(true);
-												setIntegralPreview(null);
-												getWithdrawable(currentUserId, {}, token).then((res) => setIntegralPreview(res)).catch(() => {}).finally(() => setIntegralLoading(false));
 											} else {
 												setIntegralHolderCode('');
 												setIntegralHolderId('');
@@ -952,8 +971,7 @@ const Retrait = () => {
 									)}
 								</div>
 							</Card>
-						</TabsContent>
-					</Tabs>
+				)}
 				</>
 			)}
 		</div>

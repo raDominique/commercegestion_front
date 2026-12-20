@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import usePageTitle from '../../utils/usePageTitle.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getAccessToken } from '../../services/token.service.js';
@@ -37,7 +38,10 @@ const statusLabel = (status) => ({ EN_ATTENTE_SIGNATURES: 'En attente des signat
 const statusClass = (status) => status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : status === 'ANNULEE' ? 'bg-neutral-100 text-neutral-600 border-neutral-200' : status === 'TERMINEE' ? 'bg-violet-50 text-violet-700 border-violet-200' : 'bg-amber-50 text-amber-700 border-amber-200';
 
 export default function Conventions() {
-  usePageTitle('Conventions à terme');
+  const location = useLocation();
+  const isMyConventionsRoute = location.pathname === '/mes-conventions';
+  usePageTitle(isMyConventionsRoute ? 'Mes conventions' : 'Conventions à terme');
+  const [activeTab, setActiveTab] = useState('create');
   const { user } = useAuth();
   const currentUserId = String(user?._id || user?.id || user?.sub || user?.userId || '');
   const token = getAccessToken();
@@ -247,19 +251,20 @@ export default function Conventions() {
   return (
     <div className="mx-auto space-y-6 px-4 md:px-6">
       <header>
-        <h1 className="text-2xl font-semibold text-neutral-900">Conventions à terme</h1>
-        <p className="mt-1 text-sm text-neutral-600">Planifiez des échéances de transfert de droits entre parties prenantes.</p>
+        <h1 className="text-2xl font-semibold text-neutral-900">{isMyConventionsRoute ? 'Mes conventions' : 'Conventions à terme'}</h1>
+        <p className="mt-1 text-sm text-neutral-600">{isMyConventionsRoute ? 'Retrouvez les conventions dont vous êtes partie prenante.' : 'Planifiez des échéances de transfert de droits entre parties prenantes.'}</p>
       </header>
 
-      <Tabs defaultValue="create">
+      {isMyConventionsRoute ? (
+        <section className="space-y-4">
+          {loading ? <div className="flex justify-center py-12"><Loader message="Chargement des conventions…" /></div> : conventions.length === 0 ? <Card className="p-8 text-center text-neutral-500">Vous n’avez pas encore de convention.</Card> : <div className="grid gap-3">{conventions.map((convention) => <ConventionCard key={entityId(convention)} convention={convention} onOpen={() => openDetail(entityId(convention))} />)}</div>}
+        </section>
+      ) : (
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="create">Créer une convention</TabsTrigger>
           <TabsTrigger value="sign">À signer {toSign.length > 0 && <Badge className="ml-2 bg-violet-600 text-white">{toSign.length}</Badge>}</TabsTrigger>
-          <TabsTrigger value="mine">Mes conventions</TabsTrigger>
         </TabsList>
-        <TabsContent value="mine" className="space-y-4">
-          {loading ? <div className="flex justify-center py-12"><Loader message="Chargement des conventions…" /></div> : conventions.length === 0 ? <Card className="p-8 text-center text-neutral-500">Vous n’avez pas encore de convention.</Card> : <div className="grid gap-3">{conventions.map((convention) => <ConventionCard key={entityId(convention)} convention={convention} onOpen={() => openDetail(entityId(convention))} />)}</div>}
-        </TabsContent>
         <TabsContent value="sign" className="space-y-4">
           {loading ? <div className="flex justify-center py-12"><Loader message="Chargement des signatures…" /></div> : toSign.length === 0 ? <Card className="p-8 text-center text-neutral-500">Aucune convention à signer.</Card> : <div className="grid gap-3">{toSign.map((convention) => <ConventionCard key={entityId(convention)} convention={convention} onOpen={() => openDetail(entityId(convention))} />)}</div>}
         </TabsContent>
@@ -341,6 +346,7 @@ export default function Conventions() {
           </form>
         </TabsContent>
       </Tabs>
+      )}
 
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
         <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">

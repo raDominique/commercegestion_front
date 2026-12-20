@@ -15,6 +15,7 @@ import FactCheck from '@mui/icons-material/FactCheck';
 import ShoppingBag from '@mui/icons-material/ShoppingBag';
 import SwapHoriz from '@mui/icons-material/SwapHoriz';
 import ShoppingCart from '@mui/icons-material/ShoppingCart';
+import Handshake from '@mui/icons-material/Handshake';
 import QrCodeIcon from '@mui/icons-material/QrCode';
 import FileDownload from '@mui/icons-material/FileDownload';
 import Assessment from '@mui/icons-material/Assessment';
@@ -66,9 +67,12 @@ export const privateRoutes = [
     { path: '/marketplace', element: Marketplace, role: 'Utilisateur,Admin', userValidated: true, icon: Store, label: 'Marketplace' },
     { path: '/depot', element: Depot, role: 'Utilisateur,Admin', userValidated: true, icon: CreditCard },
     { path: '/retrait', element: Retrait, role: 'Utilisateur,Admin', userValidated: true, icon: AccountBalanceWallet },
+    { path: '/retrait-integral', element: Retrait, role: 'Utilisateur,Admin', userValidated: true, icon: AccountBalanceWallet, label: 'Retrait intégral' },
     { path: '/virement-droit', element: VirementDroit, role: 'Utilisateur,Admin', userValidated: true, icon: Outbox, label: 'Virement de droit vers un tiers' },
     { path: '/echange-actifs', element: EchangeActifs, role: 'Utilisateur,Admin', userValidated: true, icon: SwapHoriz, label: "Echange publics d'actifs" },
     { path: '/conventions', element: Conventions, role: 'Utilisateur,Admin', userValidated: true, icon: ReceiptLong, label: 'Conventions à terme' },
+    { path: '/mes-conventions', element: Conventions, role: 'Utilisateur,Admin', userValidated: true, icon: ReceiptLong, label: 'Mes conventions' },
+    { path: '/echange-particulier', element: AchatVente, role: 'Utilisateur,Admin', userValidated: true, icon: Handshake, label: 'Échanger particulier' },
     { path: '/achat-vente', element: AchatVente, role: 'Utilisateur,Admin', userValidated: true, icon: ShoppingCart, label: 'Achat/Vente' },
     { path: '/appel-offre', element: AppelOffre, role: 'Utilisateur,Admin', userValidated: true, icon: CampaignIcon, label: "Appel d'offres" },
     { path: '/panier', element: Panier, role: 'Utilisateur,Admin', userValidated: true, icon: ShoppingBag },

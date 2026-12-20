@@ -124,7 +124,7 @@ function Header({ mobileMenuOpen, setMobileMenuOpen, handleLogout, isActive, isD
     const dashboardItem = privateRoutes.filter(r => r.path === '/dashboard');
 
     const userNavItems = privateRoutes.filter(r => ['Utilisateur', 'Admin'].some(role => r.role && r.role.includes(role)) && [
-        '/actifs', '/passifs', '/marketplace', '/depot', '/retrait', '/virement-droit', '/appel-offre', '/echange-actifs', '/achat-vente'
+        '/actifs', '/passifs', '/marketplace', '/depot', '/retrait', '/retrait-integral', '/virement-droit', '/appel-offre', '/echange-actifs', '/conventions', '/mes-conventions', '/echange-particulier'
     ].includes(r.path));
 
     const accountNavItems = privateRoutes.filter(r => {
